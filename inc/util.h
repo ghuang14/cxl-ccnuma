@@ -23,16 +23,10 @@
 #include <optional>
 #include <vector>
 
-#include "msl/bits.h"
 #include "msl/lru_table.h"
 
-namespace champsim
-{
-using msl::bitmask;
-using msl::lg2;
+namespace champsim {
 using msl::lru_table;
-using msl::splice_bits;
-
 } // namespace champsim
 
 #endif
