@@ -7,6 +7,7 @@ override ROOT_DIR = $(patsubst %/,%,$(dir $(abspath $(firstword $(MAKEFILE_LIST)
 BIN_ROOT:=bin
 OBJ_ROOT:=.csconfig
 DEP_ROOT:=$(OBJ_ROOT)
+LOGGER_ROOT:=dev/include
 
 override MODULE_ROOT += $(ROOT_DIR)
 override BRANCH_ROOT += $(addsuffix /branch,$(MODULE_ROOT))
@@ -16,7 +17,7 @@ override REPLACEMENT_ROOT += $(addsuffix /replacement,$(MODULE_ROOT))
 
 # vcpkg integration
 TRIPLET_DIR = $(patsubst %/,%,$(firstword $(filter-out $(ROOT_DIR)/vcpkg_installed/vcpkg/, $(wildcard $(ROOT_DIR)/vcpkg_installed/*/))))
-override CPPFLAGS += -I$(OBJ_ROOT)
+override CPPFLAGS += -I$(OBJ_ROOT) -I$(LOGGER_ROOT)
 override LDFLAGS  += -L$(TRIPLET_DIR)/lib -L$(TRIPLET_DIR)/lib/manual-link
 override LDLIBS   += -llzma -lz -lbz2 -lfmt
 

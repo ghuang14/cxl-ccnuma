@@ -150,9 +150,9 @@ private:
   std::deque<tag_lookup_type> translation_stash{};
 
 public:
-  std::vector<channel_type*> upper_levels;
-  channel_type* lower_level;
-  channel_type* lower_translate;
+  std::vector<channel_type*> upper_levels; // note: closer to core
+  channel_type* lower_level;               // note: cache request channel
+  channel_type* lower_translate;           // note: TLB
 
   uint32_t cpu = 0;
   std::string NAME;

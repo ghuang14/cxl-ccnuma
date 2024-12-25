@@ -428,6 +428,8 @@ long CACHE::operate()
   }
 
   // Finish returns
+  // note: from lower level cache 's channel, check returned values, set data_promise ready at current_time + FILL_LATENCY
+  // todo(maybe): is this current_time or current_time + FILL_LATENCY?
   std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet(pkt); });
   progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
   lower_level->returned.clear();
@@ -440,6 +442,7 @@ long CACHE::operate()
   }
 
   // Perform fills
+  // note: check all the MSHR entries to see if any of them are ready to be filled, if so replace cache & probably send WrBack
   champsim::bandwidth fill_bw{MAX_FILL};
   for (auto q : {std::ref(MSHR), std::ref(inflight_writes)}) {
     auto [fill_begin, fill_end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), fill_bw,
@@ -471,6 +474,7 @@ long CACHE::operate()
           ? (champsim::bandwidth::maximum_type)std::max((size_t)initiate_tag_bw.amount_remaining() / std::size(upper_levels), size_t{1})
           : champsim::bandwidth::maximum_type{};
 
+  // note: from upper channels (Rd Wr Prefetch), extract requests and insert into inflight_tag_check for future
   for (auto* ul : upper_levels) {
     for (auto q : {std::ref(ul->WQ), std::ref(ul->RQ), std::ref(ul->PQ)}) {
       // this needs to be in this loop, we need to ensure that for cases where bandwidth doesn't divide nicely across upstreams,
@@ -498,6 +502,7 @@ long CACHE::operate()
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
   // Perform tag checks
+  // note:
   auto do_handle_miss = [this](const auto& pkt) {
     if (pkt.type == access_type::WRITE && !this->match_offset_bits) {
       return this->handle_write(pkt); // Treat writes (that is, writebacks) like fills
