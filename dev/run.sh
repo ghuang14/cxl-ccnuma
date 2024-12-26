@@ -2,18 +2,69 @@
 
 ROOT_DIR=$(pwd)/../
 
-echo $(date) &> init_thread_4_all.log
-champsim --warmup-instructions 0 \
-    $ROOT_DIR/tracer/pin/threads_init_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_init_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_init_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_init_trace.champsim >> init_thread_4_all.log 2>&1
-echo $(date) >> init_thread_4_all.log
+full_instructions=0
+if [ $# -eq 1 ]; then
+    full_instructions=$1
+fi
 
-echo $(date) &> thread_4_all.log
-champsim --warmup-instructions 0 \
-    $ROOT_DIR/tracer/pin/threads_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_trace.champsim \
-    $ROOT_DIR/tracer/pin/threads_trace.champsim >> thread_4_all.log 2>&1
-echo $(date) >> thread_4_all.log
+simulation_instructions=250000
+warmup=100000
+cores=4
+trace_file="threads_trace"
+output_file="${trace_file}_${cores}_${full_instructions}_${warmup}_${simulation_instructions}.log"
+
+echo $(date) &> ${output_file}
+if [ $full_instructions -eq 1 ]; then
+    cmd="$ROOT_DIR/bin/champsim --warmup-instructions ${warmup} \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim >> ${output_file} 2>&1"
+    echo $cmd
+    eval $cmd
+else
+    cmd="$ROOT_DIR/bin/champsim --warmup-instructions ${warmup} --simulation-instructions ${simulation_instructions} \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim \
+        $ROOT_DIR/tracer/pin/${trace_file}.champsim >> ${output_file} 2>&1"
+    echo $cmd
+    eval $cmd
+fi
+echo $(date) >> ${output_file}
+
+# echo $(date) &> ${trace_file}_${cores}_${simulation_instructions}.log
+# champsim --warmup-instructions 0 --simulation-instructions ${simulation_instructions} \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim \
+#     $ROOT_DIR/tracer/pin/threads_trace.champsim >> thread_${cores}_${simulation_instructions}.log 2>&1
+# echo $(date) >> thread_${cores}_${simulation_instructions}.log

@@ -34,3 +34,6 @@ compile_commands.json
 # bear make -j8
 pin-3.22-98547-g7a303a835-gcc-linux*
 tracer/pin/pin.log
+dev/*.log
+tracer/pin/*.champsim
+output.log
