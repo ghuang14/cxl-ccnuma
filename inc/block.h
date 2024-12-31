@@ -32,6 +32,13 @@ struct cache_block {
 
   uint32_t pf_metadata = 0;
 };
+
+class cache_block_state
+{
+public:
+  enum state { I, S, E, M } state_{I};
+};
+
 } // namespace champsim
 
 #endif

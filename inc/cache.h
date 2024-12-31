@@ -109,12 +109,13 @@ public:
     std::vector<std::deque<response_type>*> to_return{};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
-    static mshr_type merge(mshr_type predecessor, mshr_type successor);
+    static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
+                                                                   std::pair<mshr_type, champsim::cache_block_state> successor);
   };
 
 private:
   bool try_hit(const tag_lookup_type& handle_pkt);
-  bool handle_fill(const mshr_type& fill_mshr);
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_write(const tag_lookup_type& handle_pkt);
   void finish_packet(const response_type& packet);
@@ -124,10 +125,11 @@ private:
 
 public:
   using BLOCK = champsim::cache_block;
+  using STATE = champsim::cache_block_state;
 
 private:
-  static BLOCK fill_block(mshr_type mshr, uint32_t metadata);
-  using set_type = std::vector<BLOCK>;
+  static BLOCK fill_block(std::pair<mshr_type, STATE> mshr, uint32_t metadata);
+  using set_type = std::vector<std::pair<BLOCK, STATE>>;
 
   std::pair<set_type::iterator, set_type::iterator> get_set_span(champsim::address address);
   [[nodiscard]] std::pair<set_type::const_iterator, set_type::const_iterator> get_set_span(champsim::address address) const;
@@ -143,7 +145,7 @@ private:
   champsim::address module_address(const T& element) const;
 
   auto matches_address(champsim::address address) const;
-  std::pair<mshr_type, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
+  std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
@@ -172,8 +174,8 @@ public:
 
   stats_type sim_stats, roi_stats;
 
-  std::deque<mshr_type> MSHR;
-  std::deque<mshr_type> inflight_writes;
+  std::deque<std::pair<mshr_type, STATE>> MSHR;
+  std::deque<std::pair<mshr_type, STATE>> inflight_writes;
 
   long operate() final;
   void initialize() final;
