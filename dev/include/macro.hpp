@@ -38,14 +38,9 @@ public:
   }
 };
 } // namespace SingletonV2
-#define LOG(...)
-/*                                                     \
-  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output( \
-      std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__,  \
-      __VA_ARGS__);
-*/
-#define LOG_CERR(...)                                                         \
-                                                                              \
-  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr( \
-                                                                              \
-      std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+
+#define LOG(...) \
+  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+
+#define LOG_CERR(...) \
+  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);

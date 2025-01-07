@@ -42,11 +42,11 @@ void LOG_INFO(OUT&& stream, U arg, T... Args)
 class LocalLogger
 {
   std::mutex mtx;
-  std::string path_ = "/tmp/";
+  std::string path_ = "/mydata/champsim/dev/";
   std::fstream _stream_;
 
 public:
-  LocalLogger() : _stream_(path_ + "ChampsimLog.log", std::ios::out | std::ios::app) {}
+  LocalLogger() : _stream_(path_ + "Log.log", std::ios::out | std::ios::app) {}
   LocalLogger(std::string& logfile) : _stream_(logfile.c_str()) {}
   template <typename... Args>
   void output(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
