@@ -22,6 +22,7 @@
 #include "cache.h"
 #include "champsim.h"
 #include "instruction.h"
+#include "logger.hpp"
 #include "util/to_underlying.h" // for to_underlying
 
 champsim::channel::channel(std::size_t rq_size, std::size_t pq_size, std::size_t wq_size, champsim::data::bits offset_bits, bool match_offset)
@@ -134,7 +135,7 @@ bool champsim::channel::add_rq(const request_type& packet)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_rq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
-               access_type_names.at(champsim::to_underlying(packet.type)));
+               request_state_names.at(champsim::to_underlying(packet.type_)));
   }
 
   sim_stats.RQ_ACCESS++;
@@ -154,7 +155,7 @@ bool champsim::channel::add_wq(const request_type& packet)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_wq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
-               access_type_names.at(champsim::to_underlying(packet.type)));
+               request_state_names.at(champsim::to_underlying(packet.type_)));
   }
 
   sim_stats.WQ_ACCESS++;
@@ -174,7 +175,7 @@ bool champsim::channel::add_pq(const request_type& packet)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_pq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
-               access_type_names.at(champsim::to_underlying(packet.type)));
+               request_state_names.at(champsim::to_underlying(packet.type_)));
   }
 
   sim_stats.PQ_ACCESS++;
@@ -190,6 +191,21 @@ bool champsim::channel::add_pq(const request_type& packet)
   return result;
 }
 
+bool champsim::channel::add_coh_req(const request_type& packet)
+{
+  if constexpr (champsim::debug_print) {
+    fmt::print("[channel_coh_req] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
+               request_state_names.at(champsim::to_underlying(packet.type_)));
+  }
+
+  auto fwd_pkt = packet;
+  auto result = do_add_queue(COH_REQ, COH_REQ_SIZE, fwd_pkt);
+  if (!result) {
+    LOG("Warn: unexpected full COH_REQ queue");
+  }
+  return result;
+}
+
 std::size_t champsim::channel::rq_occupancy() const { return std::size(RQ); }
 
 std::size_t champsim::channel::wq_occupancy() const { return std::size(WQ); }
@@ -201,3 +217,5 @@ std::size_t champsim::channel::rq_size() const { return RQ_SIZE; }
 std::size_t champsim::channel::wq_size() const { return WQ_SIZE; }
 
 std::size_t champsim::channel::pq_size() const { return PQ_SIZE; }
+
+std::size_t champsim::channel::coh_size() const { return COH_REQ_SIZE; }

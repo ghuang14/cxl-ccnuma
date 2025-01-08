@@ -55,7 +55,6 @@ class channel
     bool response_requested = true;
 
     uint8_t asid[2] = {std::numeric_limits<uint8_t>::max(), std::numeric_limits<uint8_t>::max()};
-    access_type type{access_type::LOAD};
 
     uint32_t pf_metadata = 0;
     uint32_t cpu = std::numeric_limits<uint32_t>::max();
@@ -67,6 +66,32 @@ class channel
     champsim::address ip{};
 
     std::vector<uint64_t> instr_depend_on_me{};
+
+    enum request_state {
+      // Non State, remove it later
+      None = 0,
+      // note: Temporary move access_type
+      LOAD,
+      RFO,
+      PREFETCH,
+      WRITE,
+      TRANSLATION,
+      // L1->L0
+      Data_Exclusive,
+      Data,
+      Data_Stale,
+      InvOwn,
+      InvElse,
+      Fwd_GETX,
+      Fwd_GETS,
+      Fwd_GET_INSTR,
+      // internal generated request
+      L0_replacement,
+      // L0->L1
+      PutX,
+      // debug
+      NUM_TYPES,
+    } type_{None};
   };
 
   struct response {
@@ -81,6 +106,25 @@ class channel
     {
     }
     explicit response(request req) : response(req.address, req.v_address, req.data, req.pf_metadata, req.instr_depend_on_me) {}
+
+    enum response_state {
+      // Non State
+      None = 0,
+      // L0->L1 response
+      Ack,
+      WB_Ack,
+      // L1->L0 response
+      Data_Exclusive,
+      Data,
+      Data_Stale,
+      InvOwn,
+      InvElse,
+      Fwd_GETX,
+      Fwd_GETS,
+      Fwd_GET_INSTR,
+      // debug
+      NUM_TYPES,
+    } type_{None};
   };
 
   template <typename R>
@@ -89,6 +133,7 @@ class channel
   std::size_t RQ_SIZE = std::numeric_limits<std::size_t>::max();
   std::size_t PQ_SIZE = std::numeric_limits<std::size_t>::max();
   std::size_t WQ_SIZE = std::numeric_limits<std::size_t>::max();
+  std::size_t COH_REQ_SIZE = std::numeric_limits<std::size_t>::max(); // note: coh queue has infinite size limit
   champsim::data::bits OFFSET_BITS{};
   bool match_offset_bits = false;
 
@@ -98,6 +143,7 @@ public:
   using stats_type = cache_queue_stats;
 
   std::deque<request_type> RQ{}, PQ{}, WQ{};
+  std::deque<request_type> COH_REQ{};
   std::deque<response_type> returned{};
 
   stats_type sim_stats{}, roi_stats{};
@@ -108,6 +154,7 @@ public:
   bool add_rq(const request_type& packet);
   bool add_wq(const request_type& packet);
   bool add_pq(const request_type& packet);
+  bool add_coh_req(const request_type& packet);
 
   [[nodiscard]] std::size_t rq_occupancy() const;
   [[nodiscard]] std::size_t wq_occupancy() const;
@@ -116,9 +163,17 @@ public:
   [[nodiscard]] std::size_t rq_size() const;
   [[nodiscard]] std::size_t wq_size() const;
   [[nodiscard]] std::size_t pq_size() const;
+  [[nodiscard]] std::size_t coh_size() const;
 
   void check_collision();
 };
 } // namespace champsim
+
+using namespace std::literals::string_view_literals;
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::request_type::request_state::NUM_TYPES)> request_state_names{
+    "None"sv,       "LOAD"sv,   "RFO"sv,     "PREFETCH"sv, "WRITE"sv,    "TRANSLATION"sv,   "Data_Exclusive"sv, "Data"sv,
+    "Data_Stale"sv, "InvOwn"sv, "InvElse"sv, "Fwd_GETX"sv, "Fwd_GETS"sv, "Fwd_GET_INSTR"sv, "L0_replacement"sv, "PutX"sv};
+
+inline access_type translate_request_state(champsim::channel::request_type::request_state state) { return static_cast<access_type>(state - 1); }
 
 #endif

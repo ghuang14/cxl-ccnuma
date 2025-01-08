@@ -23,6 +23,7 @@
 #include <limits>
 #include <optional>
 
+#include "bandwidth.h"
 #include "champsim.h"
 #include "channel.h"
 #include "chrono.h"

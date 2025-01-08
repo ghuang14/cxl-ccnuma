@@ -36,7 +36,17 @@ struct cache_block {
 class cache_block_state
 {
 public:
-  enum state { I, S, E, M } state_{I};
+  [[nodiscard]] bool stable() const { return state_ < IS; }
+  enum state {
+    I,
+    S,
+    E,
+    M,
+    // transient states
+    IS,
+    IM,
+    SM,
+  } state_{I};
 };
 
 } // namespace champsim

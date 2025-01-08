@@ -55,7 +55,9 @@ class CACHE : public champsim::operable
 
   using channel_type = champsim::channel;
   using request_type = typename channel_type::request_type;
+  using request_state = typename channel_type::request_type::request_state;
   using response_type = typename channel_type::response_type;
+  using response_state = typename channel_type::response_type::response_state;
 
   struct tag_lookup_type {
     champsim::address address;
@@ -67,7 +69,7 @@ class CACHE : public champsim::operable
     uint32_t pf_metadata;
     uint32_t cpu;
 
-    access_type type;
+    std::vector<request_state> type; // note: trigger by multiple request
     bool prefetch_from_this;
     bool skip_fill;
     bool is_translated;
@@ -98,7 +100,7 @@ public:
     champsim::waitable<returned_value> data_promise{};
     uint32_t cpu;
 
-    access_type type;
+    std::vector<request_state> type;
     bool prefetch_from_this;
 
     uint8_t asid[2] = {std::numeric_limits<uint8_t>::max(), std::numeric_limits<uint8_t>::max()};
@@ -116,9 +118,11 @@ public:
 private:
   bool try_hit(const tag_lookup_type& handle_pkt);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, int level);
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_write(const tag_lookup_type& handle_pkt);
   void finish_packet(const response_type& packet);
+  void finish_packet(const response_type& packet, int level);
   void finish_translation(const response_type& packet);
 
   void issue_translation(tag_lookup_type& q_entry) const;
@@ -150,6 +154,7 @@ private:
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
   std::deque<tag_lookup_type> translation_stash{};
+  std::deque<request_type> internal_Replacement{};
 
 public:
   std::vector<channel_type*> upper_levels; // note: closer to core
@@ -178,6 +183,10 @@ public:
   std::deque<std::pair<mshr_type, STATE>> inflight_writes;
 
   long operate() final;
+  long default_operate();
+  long tlb_operate();
+  long cache_operate(int level);
+  long directory_operate(int) { return 0; }
   void initialize() final;
   void begin_phase() final;
   void end_phase(unsigned cpu) final;
