@@ -21,11 +21,11 @@
 #define SET_ASIDE_CHAMPSIM_MODULE
 #undef CHAMPSIM_MODULE
 #endif
-
 #include <array>
 #include <cstddef> // for size_t
 #include <cstdint> // for uint64_t, uint32_t, uint8_t
 #include <deque>
+#include <functional>
 #include <iterator> // for size
 #include <limits>   // for numeric_limits
 #include <memory>
@@ -42,6 +42,7 @@
 #include "champsim.h"
 #include "channel.h"
 #include "chrono.h"
+#include "logger.hpp"
 #include "modules.h"
 #include "operable.h"
 #include "util/to_underlying.h" // for to_underlying
@@ -116,16 +117,26 @@ public:
   };
 
 private:
+  template <int level>
   bool try_hit(const tag_lookup_type& handle_pkt);
-  bool try_hit(const tag_lookup_type& handle_pkt, int level);
+  bool try_hit(const tag_lookup_type& handle_pkt);
+
+  template <int level>
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, bool is_st_buffer);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, int level, bool is_st_buffer);
+
+  template <int level>
   bool handle_miss(const tag_lookup_type& handle_pkt);
-  bool handle_miss(const tag_lookup_type& handle_pkt, int level);
+  bool handle_miss(const tag_lookup_type& handle_pkt);
+
+  template <int level>
   bool handle_write(const tag_lookup_type& handle_pkt);
-  bool handle_write(const tag_lookup_type& handle_pkt, int level);
+  bool handle_write(const tag_lookup_type& handle_pkt);
+
+  template <int level>
   void finish_packet(const response_type& packet);
-  void finish_packet(const response_type& packet, int level);
+  void finish_packet(const response_type& packet);
+
   void finish_translation(const response_type& packet);
 
   void issue_translation(tag_lookup_type& q_entry) const;
@@ -146,10 +157,14 @@ private:
   bool should_activate_prefetcher(const T& pkt) const;
 
   template <bool>
-  auto initiate_tag_check(champsim::channel* ul = nullptr);
+  auto initiate_tag_check(champsim::channel* ul = nullptr, int debug = false, std::string name = "");
 
   template <typename T>
-  champsim::address module_address(const T& element) const;
+  champsim::address module_address(const T& element) const
+  {
+    auto address = virtual_prefetch ? element.v_address : element.address;
+    return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
+  }
 
   auto matches_address(champsim::address address) const;
   std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
@@ -190,7 +205,8 @@ public:
   long operate() final;
   long default_operate();
   long tlb_operate();
-  long cache_operate(int level);
+  template <int level>
+  long cache_operate();
   long directory_operate(int) { return 0; }
   void initialize() final;
   void begin_phase() final;
@@ -545,6 +561,59 @@ void CACHE::replacement_module_model<Rs...>::impl_replacement_final_stats()
   };
 
   std::apply([&](auto&... r) { (..., process_one(r)); }, intern_);
+}
+
+template <bool UpdateRequest>
+auto CACHE::initiate_tag_check(champsim::channel* ul, int debug, std::string name)
+{
+  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul, debug, name](const auto& entry) {
+    CACHE::tag_lookup_type retval{entry};
+    retval.event_cycle = time;
+
+    if constexpr (UpdateRequest) {
+      if (entry.response_requested) {
+        retval.to_return = {&ul->returned};
+      }
+    } else {
+      (void)ul; // supress warning about ul being unused
+    }
+
+    LOG("Handle init_tag_check<", debug, ">:", name, retval.address, request_state_names.at(champsim::to_underlying(retval.type.front())));
+
+    if constexpr (champsim::debug_print) {
+      fmt::print("[TAG] initiate_tag_check instr_id: {} address: {} v_address: {} type: {} response_requested: {}\n", retval.instr_id, retval.address,
+                 retval.v_address, request_state_names.at(champsim::to_underlying(retval.type.front())), !std::empty(retval.to_return));
+    }
+
+    return retval;
+  };
+}
+
+inline auto CACHE::matches_address(champsim::address addr) const
+{
+  return [match = addr.slice_upper(OFFSET_BITS), shamt = OFFSET_BITS](const auto& entry) {
+    return entry.first.address.slice_upper(shamt) == match;
+  };
+}
+
+template <typename T>
+bool CACHE::should_activate_prefetcher(const T& pkt) const
+{
+  return !pkt.prefetch_from_this && std::count(std::begin(pref_activate_mask), std::end(pref_activate_mask), translate_request_state(pkt.type.front())) > 0;
+}
+
+template <>
+inline champsim::address CACHE::module_address(const std::pair<BLOCK, STATE>& element) const
+{
+  auto address = virtual_prefetch ? element.first.v_address : element.first.address;
+  return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
+}
+
+template <>
+inline champsim::address CACHE::module_address(const std::pair<mshr_type, STATE>& element) const
+{
+  auto address = virtual_prefetch ? element.first.v_address : element.first.address;
+  return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
 }
 
 #ifdef SET_ASIDE_CHAMPSIM_MODULE
