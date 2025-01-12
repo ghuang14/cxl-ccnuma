@@ -7,12 +7,14 @@ if [ $# -eq 1 ]; then
     full_instructions=$1
 fi
 
-simulation_instructions=250000
-warmup=100000
+simulation_instructions=25000
+warmup=0
 cores=4
 trace_file="threads_trace"
 output_file="${trace_file}_${cores}_${full_instructions}_${warmup}_${simulation_instructions}.log"
 
+$ROOT_DIR/dev/build.sh
+rm -rf $ROOT_DIR/dev/Log*
 echo $(date) &> ${output_file}
 if [ $full_instructions -eq 1 ]; then
     cmd="$ROOT_DIR/bin/champsim --warmup-instructions ${warmup} \
