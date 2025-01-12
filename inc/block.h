@@ -46,9 +46,15 @@ public:
     IS,
     IM,
     SM,
+    // debug
+    NUM_TYPES,
   } state_{I};
 };
 
 } // namespace champsim
+
+using namespace std::literals::string_view_literals;
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::cache_block_state::NUM_TYPES)> cache_block_state_names{
+    "I"sv, "S"sv, "E"sv, "M"sv, "IS"sv, "IM"sv, "SM"sv};
 
 #endif

@@ -57,6 +57,7 @@ public:
 template <typename... Args>
 void LocalLogger::output(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args)
 {
+#ifdef CHAMPSIM_DEBUG
   std::stringstream id_stream;
   id_stream << thread_id;
   int64_t id;
@@ -78,6 +79,7 @@ void LocalLogger::output(const std::thread::id& thread_id, const char* filename,
     _stream_ << buffer;
     _stream_.flush();
   }
+#endif
 }
 
 template <typename... Args>

@@ -117,10 +117,13 @@ public:
 
 private:
   bool try_hit(const tag_lookup_type& handle_pkt);
+  bool try_hit(const tag_lookup_type& handle_pkt, int level);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, int level);
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, int level, bool is_st_buffer);
   bool handle_miss(const tag_lookup_type& handle_pkt);
+  bool handle_miss(const tag_lookup_type& handle_pkt, int level);
   bool handle_write(const tag_lookup_type& handle_pkt);
+  bool handle_write(const tag_lookup_type& handle_pkt, int level);
   void finish_packet(const response_type& packet);
   void finish_packet(const response_type& packet, int level);
   void finish_translation(const response_type& packet);
@@ -154,7 +157,6 @@ private:
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
   std::deque<tag_lookup_type> translation_stash{};
-  std::deque<request_type> internal_Replacement{};
 
 public:
   std::vector<channel_type*> upper_levels; // note: closer to core
@@ -164,6 +166,7 @@ public:
   uint32_t cpu = 0;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
+  uint32_t STORE_BUFFER_SIZE = 56; // note: skylake store buffer size
   std::size_t PQ_SIZE;
   champsim::chrono::clock::duration HIT_LATENCY;
   champsim::chrono::clock::duration FILL_LATENCY;
@@ -180,7 +183,9 @@ public:
   stats_type sim_stats, roi_stats;
 
   std::deque<std::pair<mshr_type, STATE>> MSHR;
-  std::deque<std::pair<mshr_type, STATE>> inflight_writes;
+  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_MSHR_Replacement{};
+  std::deque<std::pair<mshr_type, STATE>> inflight_writes; // note: LFB in skylake, handle pending store requests
+  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_st_buffer_Replacement{};
 
   long operate() final;
   long default_operate();
@@ -219,6 +224,7 @@ public:
 
   [[deprecated("Use get_set_index() instead.")]] [[nodiscard]] uint64_t get_set(uint64_t address) const;
   [[deprecated("This function should not be used to access the blocks directly.")]] [[nodiscard]] uint64_t get_way(uint64_t address, uint64_t set) const;
+  [[nodiscard]] std::pair<BLOCK, STATE> get_way(champsim::address address) const;
 
   long invalidate_entry(champsim::address inval_addr);
   bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata);
