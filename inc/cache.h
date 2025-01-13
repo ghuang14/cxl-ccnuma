@@ -112,6 +112,10 @@ public:
     std::vector<std::deque<response_type>*> to_return{};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
+
+    template <int level>
+    static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
+                                                                   std::pair<mshr_type, champsim::cache_block_state> successor);
     static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
                                                                    std::pair<mshr_type, champsim::cache_block_state> successor);
   };
@@ -122,7 +126,7 @@ private:
   bool try_hit(const tag_lookup_type& handle_pkt);
 
   template <int level>
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, bool is_st_buffer);
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, bool is_wc_buffer);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
 
   template <int level>
@@ -167,6 +171,8 @@ private:
   }
 
   auto matches_address(champsim::address address) const;
+  template <int level>
+  std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
 
   std::deque<tag_lookup_type> internal_PQ{};
@@ -200,7 +206,7 @@ public:
   std::deque<std::pair<mshr_type, STATE>> MSHR;
   std::map<uint64_t, std::pair<mshr_type, request_type>> pending_MSHR_Replacement{};
   std::deque<std::pair<mshr_type, STATE>> inflight_writes; // note: LFB in skylake, handle pending store requests
-  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_st_buffer_Replacement{};
+  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_wc_buffer_Replacement{};
 
   long operate() final;
   long default_operate();
@@ -240,7 +246,7 @@ public:
 
   [[deprecated("Use get_set_index() instead.")]] [[nodiscard]] uint64_t get_set(uint64_t address) const;
   [[deprecated("This function should not be used to access the blocks directly.")]] [[nodiscard]] uint64_t get_way(uint64_t address, uint64_t set) const;
-  [[nodiscard]] std::pair<BLOCK, STATE> get_way(champsim::address address) const;
+  [[nodiscard]] std::optional<std::pair<BLOCK, STATE>> get_way(champsim::address address) const;
 
   long invalidate_entry(champsim::address inval_addr);
   bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata);
@@ -578,7 +584,9 @@ auto CACHE::initiate_tag_check(champsim::channel* ul, int debug, std::string nam
       (void)ul; // supress warning about ul being unused
     }
 
-    LOG("Handle init_tag_check<", debug, ">:", name, retval.address, request_state_names.at(champsim::to_underlying(retval.type.front())));
+    if (debug) {
+      LOG("Handle init_tag_check<", debug, ">:", name, retval.address, request_state_names.at(champsim::to_underlying(retval.type.front())));
+    }
 
     if constexpr (champsim::debug_print) {
       fmt::print("[TAG] initiate_tag_check instr_id: {} address: {} v_address: {} type: {} response_requested: {}\n", retval.instr_id, retval.address,

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <numeric>
+#include <optional>
 #include <fmt/core.h>
 
 #include "bandwidth.h"
@@ -558,12 +559,11 @@ uint64_t CACHE::get_way(uint64_t address, uint64_t /*unused set index*/) const
   return static_cast<uint64_t>(std::distance(begin, std::find_if(begin, end, matches_address(champsim::address{address}))));
 }
 
-std::pair<CACHE::BLOCK, CACHE::STATE> CACHE::get_way(champsim::address address) const
+std::optional<std::pair<CACHE::BLOCK, CACHE::STATE>> CACHE::get_way(champsim::address address) const
 {
   auto [begin, end] = get_set_span(address);
   auto way = std::find_if(begin, end, matches_address(address));
-  assert(way != end);
-  return {way->first, way->second};
+  return way == end ? std::optional<std::pair<CACHE::BLOCK, CACHE::STATE>>() : std::pair<CACHE::BLOCK, CACHE::STATE>{way->first, way->second};
 }
 // LCOV_EXCL_STOP
 
@@ -952,7 +952,7 @@ long CACHE::operate()
     return cache_operate<2>();
   }
   if (NAME.find("LLC") != std::string::npos) {
-    return default_operate();
+    return cache_operate<3>();
   }
   return default_operate();
 }

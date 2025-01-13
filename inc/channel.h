@@ -89,6 +89,26 @@ class channel
       L0_replacement,
       // L0->L1
       PutX,
+      // from MESI_Three_Level-msg
+      GETX,
+      UPGRADE,
+      GETS,
+      GET_INSTR,
+      INV_OWN,
+      INV_ELSE,
+      PUTX,
+      PUTX_COPY,
+      WB_ACK,
+      INV_DATA,
+      INV_ACK,
+      DATA,
+      DATA_EXCLUSIVE,
+      ACK,
+      NAK,
+      STALE_DATA,
+      // add from MESI_Two_Level-msg
+      INV,
+
       // debug
       NUM_TYPES,
     } type_{None};
@@ -122,6 +142,16 @@ class channel
       Fwd_GETX,
       Fwd_GETS,
       Fwd_GET_INSTR,
+      // add from MESI_Two_Level-msg
+      MEMORY_ACK,
+      DATA,
+      DATA_EXCLUSIVE,
+      MEMORY_DATA,
+      ACK,
+      WB_ACK,
+      UNBLOCK,
+      EXCLUSIVE_UNBLOCK,
+      INV,
       // debug
       NUM_TYPES,
     } type_{None};
@@ -171,12 +201,17 @@ public:
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::request_type::request_state::NUM_TYPES)> request_state_names{
-    "None"sv,       "LOAD"sv,   "RFO"sv,     "PREFETCH"sv, "WRITE"sv,    "TRANSLATION"sv,   "Data_Exclusive"sv, "Data"sv,
-    "Data_Stale"sv, "InvOwn"sv, "InvElse"sv, "Fwd_GETX"sv, "Fwd_GETS"sv, "Fwd_GET_INSTR"sv, "L0_replacement"sv, "PutX"sv};
+    "None"sv,   "LOAD"sv,           "RFO"sv,      "PREFETCH"sv, "WRITE"sv,         "TRANSLATION"sv,    "Data_Exclusive"sv, "Data"sv,     "Data_Stale"sv,
+    "InvOwn"sv, "InvElse"sv,        "Fwd_GETX"sv, "Fwd_GETS"sv, "Fwd_GET_INSTR"sv, "L0_replacement"sv, "PutX"sv,           "GETX"sv,     "UPGRADE"sv,
+    "GETS"sv,   "GET_INSTR"sv,      "INV_OWN"sv,  "INV_ELSE"sv, "PUTX"sv,          "PUTX_COPY"sv,      "WB_ACK"sv,         "INV_DATA"sv, "INV_ACK"sv,
+    "DATA"sv,   "DATA_EXCLUSIVE"sv, "ACK"sv,      "NAK"sv,      "STALE_DATA"sv};
 
 inline access_type translate_request_state(champsim::channel::request_type::request_state state) { return static_cast<access_type>(state - 1); }
 
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::response_type::response_state::NUM_TYPES)> response_state_names{
-    "None"sv, "Ack"sv, "WB_Ack"sv, "Data_Exclusive"sv, "Data"sv, "Data_Stale"sv, "InvOwn"sv, "InvElse"sv, "Fwd_GETX"sv, "Fwd_GETS"sv, "Fwd_GET_INSTR"sv};
+    "None"sv,          "Ack"sv,        "WB_Ack"sv,  "Data_Exclusive"sv,    "Data"sv,
+    "Data_Stale"sv,    "InvOwn"sv,     "InvElse"sv, "Fwd_GETX"sv,          "Fwd_GETS"sv,
+    "Fwd_GET_INSTR"sv, "MEMORY_ACK"sv, "DATA"sv,    "DATA_EXCLUSIVE"sv,    "MEMORY_DATA"sv,
+    "ACK"sv,           "WB_ACK"sv,     "UNBLOCK"sv, "EXCLUSIVE_UNBLOCK"sv, "INV"sv};
 
 #endif

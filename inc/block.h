@@ -42,10 +42,23 @@ public:
     S,
     E,
     M,
+    // + l2 stable cache state
+    SS,
+    EE,
+    MM,
     // transient states
     IS,
     IM,
     SM,
+    // + l2 transient cache state
+    IS_I,
+    M_I,
+    SINK_WB_ACK,
+    S_IL0,
+    E_IL0,
+    M_IL0,
+    MM_IL0,
+    SM_IL0,
     // debug
     NUM_TYPES,
   } state_{I};
@@ -55,6 +68,7 @@ public:
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::cache_block_state::NUM_TYPES)> cache_block_state_names{
-    "I"sv, "S"sv, "E"sv, "M"sv, "IS"sv, "IM"sv, "SM"sv};
+    "I"sv,  "S"sv,    "E"sv,   "M"sv,           "SS"sv,    "EE"sv,    "MM"sv,    "IS"sv,     "IM"sv,
+    "SM"sv, "IS_I"sv, "M_I"sv, "SINK_WB_ACK"sv, "S_IL0"sv, "E_IL0"sv, "M_IL0"sv, "MM_IL0"sv, "SM_IL0"sv};
 
 #endif

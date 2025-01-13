@@ -21,6 +21,96 @@
 #include "util/to_underlying.h"
 
 template <>
+std::pair<CACHE::mshr_type, champsim::cache_block_state> CACHE::mshr_type::merge<1>(std::pair<mshr_type, champsim::cache_block_state> predecessor,
+                                                                                    std::pair<mshr_type, champsim::cache_block_state> successor)
+{
+  std::vector<uint64_t> merged_instr{};
+  std::vector<std::deque<response_type>*> merged_return{};
+
+  std::set_union(std::begin(predecessor.first.instr_depend_on_me), std::end(predecessor.first.instr_depend_on_me),
+                 std::begin(successor.first.instr_depend_on_me), std::end(successor.first.instr_depend_on_me), std::back_inserter(merged_instr));
+  std::set_union(std::begin(predecessor.first.to_return), std::end(predecessor.first.to_return), std::begin(successor.first.to_return),
+                 std::end(successor.first.to_return), std::back_inserter(merged_return));
+
+  assert(!successor.first.type.empty() && !predecessor.first.type.empty());
+
+  mshr_type retval{(successor.first.type.front() == request_state::PREFETCH) ? predecessor.first : successor.first};
+
+  // set the time enqueued to the predecessor unless its a demand into prefetch, in which case we use the successor
+  retval.time_enqueued = ((successor.first.type.front() != request_state::PREFETCH && predecessor.first.type.front() == request_state::PREFETCH))
+                             ? successor.first.time_enqueued
+                             : predecessor.first.time_enqueued;
+  retval.instr_depend_on_me = merged_instr;
+  retval.to_return = merged_return;
+  retval.data_promise = predecessor.first.data_promise;
+
+  // note: updated return state from the successor
+  STATE retstate = successor.second;
+  return {retval, retstate};
+}
+
+template <>
+std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type& handle_pkt,
+                                                                                                            STATE state)
+{
+  std::pair<mshr_type, STATE> to_allocate{{handle_pkt, current_time}, state};
+
+  request_type fwd_pkt;
+
+  fwd_pkt.asid[0] = handle_pkt.asid[0];
+  fwd_pkt.asid[1] = handle_pkt.asid[1];
+  fwd_pkt.pf_metadata = handle_pkt.pf_metadata;
+  fwd_pkt.cpu = handle_pkt.cpu;
+
+  fwd_pkt.address = handle_pkt.address;
+  fwd_pkt.v_address = handle_pkt.v_address;
+  fwd_pkt.data = handle_pkt.data;
+  fwd_pkt.instr_id = handle_pkt.instr_id;
+  fwd_pkt.ip = handle_pkt.ip;
+
+  fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
+  fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
+
+  switch (state.state_) {
+  case STATE::I: {
+    switch (handle_pkt.type.front()) {
+    case request_state::TRANSLATION:
+    case request_state::LOAD: {
+      fwd_pkt.type_ = request_state::GETS;
+      to_allocate.second.state_ = STATE::IS;
+      break;
+    }
+    case request_state::WRITE: {
+      fwd_pkt.type_ = request_state::RFO;
+      break;
+    }
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.type.front())));
+    }
+    break;
+  }
+  case STATE::IS:
+  case STATE::IM:
+  case STATE::SM: {
+    switch (handle_pkt.type.front()) {
+    case request_state::TRANSLATION:
+    case request_state::LOAD: {
+      LOG("Warn: should stall here:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
+      fwd_pkt.type_ = request_state::GETS;
+      break;
+    }
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.type.front())));
+    }
+  }
+  default:
+    LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
+  }
+
+  return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
+}
+
+template <>
 inline void CACHE::finish_packet<1>(const response_type& packet)
 {
 
@@ -102,7 +192,7 @@ inline void CACHE::finish_packet<1>(const response_type& packet)
 }
 
 template <>
-inline bool CACHE::handle_fill<1>(const std::pair<mshr_type, STATE>& fill_mshr, bool is_st_buffer)
+inline bool CACHE::handle_fill<1>(const std::pair<mshr_type, STATE>& fill_mshr, bool is_wc_buffer)
 {
 
   cpu = fill_mshr.first.cpu;
@@ -112,12 +202,13 @@ inline bool CACHE::handle_fill<1>(const std::pair<mshr_type, STATE>& fill_mshr, 
   auto [set_begin, set_end] = get_set_span(fill_mshr.first.address);
   auto way = set_begin;
 
-  auto pending_replacement = (is_st_buffer) ? std::ref(pending_st_buffer_Replacement) : std::ref(pending_MSHR_Replacement);
+  auto pending_replacement = (is_wc_buffer) ? std::ref(pending_wc_buffer_Replacement) : std::ref(pending_MSHR_Replacement);
   // if already find a pending replacement cache, don't waste time to find another one
   if (pending_replacement.get().find(index_addr) != pending_replacement.get().end()) {
     // if now stable to move forward, issue the replacement; else wait for the next cycle
     auto block_ = get_way(pending_replacement.get().at(index_addr).first.address);
-    if (block_.second.stable()) {
+    assert(block_.has_value());
+    if (block_.value().second.stable()) {
       way = std::find_if(set_begin, set_end, matches_address(pending_replacement.get().at(index_addr).first.address));
       pending_replacement.get().erase(index_addr);
     } else {
@@ -330,11 +421,13 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
 
   cpu = handle_pkt.cpu;
 
-  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet(handle_pkt);
-
   // check mshr
   auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
+
+  auto way_ = get_way(handle_pkt.address);
+  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value().second : STATE{STATE::I}) : mshr_entry->second;
+  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<1>(handle_pkt, state_);
 
   if (mshr_entry != MSHR.end()) // miss already inflight
   {
@@ -349,15 +442,41 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
     sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.type.front()), to_allocate.first.cpu});
 
     // note: the STATE of the MSHR entry is the upcoming state of this cache line after the mshr's request_group is done
-    *mshr_entry = mshr_type::merge(*mshr_entry, to_allocate);
+    *mshr_entry = mshr_type::merge<1>(*mshr_entry, to_allocate);
     LOG("Handle Miss: merge", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
         cache_block_state_names.at(champsim::to_underlying(mshr_entry->second.state_)));
 
   } else {
     LOG("Handle Miss: add", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())));
+        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())), cache_block_state_names.at(champsim::to_underlying(state_.state_)));
     if (mshr_full) { // not enough MSHR resource
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
+    }
+
+    assert(state_.stable());
+    switch (state_.state_) {
+    case STATE::I: {
+      const bool send_to_coh = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
+      mshr_pkt.type_ = request_type::GETS;
+      bool success = send_to_coh ? lower_level->add_coh_req(mshr_pkt) : lower_level->add_pq(mshr_pkt);
+
+      if (!success) {
+        return false;
+      }
+
+      // Allocate an MSHR
+      if (mshr_pkt.response_requested) {
+        MSHR.emplace_back(std::move(to_allocate));
+      }
+
+      sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.type.front()), handle_pkt.cpu});
+      return true;
+      break;
+    }
+    default: {
+      LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(state_.state_)));
+      break;
+    }
     }
 
     const bool send_to_rq = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
@@ -394,7 +513,7 @@ long CACHE::cache_operate<1>()
     ul->check_collision();
   }
 
-  LOG("L1 cache on core", cpu, "operating...");
+  // LOG("L1 cache on core", cpu, "operating...");
   // handle responses from lower & upper levels
   std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet<1>(pkt); });
   progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
@@ -413,14 +532,15 @@ long CACHE::cache_operate<1>()
     lower_translate->returned.clear();
   }
 
-  LOG("L1 cache finish returned packets processing...");
+  // LOG("L1 cache finish returned packets processing...");
   champsim::bandwidth fill_bw{MAX_FILL};
+  int _cnt = 0;
   for (auto q : {std::ref(MSHR), std::ref(inflight_writes)}) {
+    _cnt++;
     auto [fill_begin, fill_end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), fill_bw,
                                                        [time = current_time](const auto& x) { return x.first.data_promise.is_ready_at(time); });
     // Debug(gh14): diff from default behavior: consider other sets of MSHR might still have availble cache lines to be replaced
-    auto complete_end = std::find_if_not(fill_begin, fill_end,
-                                         [this, &q](const auto& x) { return this->handle_fill<1>(x, /*(q.get() == std::ref(inflight_writes).get())*/ true); });
+    auto complete_end = std::find_if_not(fill_begin, fill_end, [this, &q, _cnt](const auto& x) { return this->handle_fill<1>(x, _cnt != 1); });
     fill_bw.consume(std::distance(fill_begin, complete_end));
 
     if (fill_begin != complete_end) {
@@ -503,6 +623,6 @@ long CACHE::cache_operate<1>()
 
   impl_prefetcher_cycle_operate();
 
-  LOG("L1 cache on core", cpu, "operating done.");
+  // LOG("L1 cache on core", cpu, "operating done.");
   return progress + fill_bw.amount_consumed() + initiate_tag_bw.amount_consumed() + tag_check_bw.amount_consumed();
 }
