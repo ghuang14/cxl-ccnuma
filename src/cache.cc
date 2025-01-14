@@ -954,6 +954,10 @@ long CACHE::operate()
   if (NAME.find("LLC") != std::string::npos) {
     return cache_operate<3>();
   }
+  if (NAME.find("DIR") != std::string::npos) {
+    return directory_operate();
+  }
+  LOG("Unknown cache level: ", NAME);
   return default_operate();
 }
 

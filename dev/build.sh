@@ -15,6 +15,9 @@ if [ $full_build -eq 1 ]; then
     vcpkg/vcpkg install
     rm -rf _configuration.mk absolute.options .csconfig
     make clean
+elif [ $full_build -eq 2 ]; then
+    rm -rf _configuration.mk absolute.options .csconfig
+    make clean
 fi
 
 ./config.sh champsim_config.json

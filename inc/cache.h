@@ -213,7 +213,7 @@ public:
   long tlb_operate();
   template <int level>
   long cache_operate();
-  long directory_operate(int) { return 0; }
+  long directory_operate();
   void initialize() final;
   void begin_phase() final;
   void end_phase(unsigned cpu) final;

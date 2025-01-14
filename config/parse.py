@@ -75,7 +75,15 @@ def filter_inaccessible(system, roots, key='lower_level'):
     :param roots: The roots from which to prune the system
     :param key: The key used to traverse the system
     '''
+    # print all elements in the system
+    # print("DEBUG INACCESSIBLE")
+    # for r in roots:
+    #     print("Root:", r)
+    #     for element in util.iter_system(system, r, key=key):
+    #         print(element)
+    # print("END DEBUG INACCESSIBLE")
     return util.combine_named(*(util.iter_system(system, r, key=key) for r in roots))
+    
 
 def module_parse(mod, context):
     '''
@@ -250,7 +258,12 @@ class NormalizedConfiguration:
 
         # Read LLC from the configuration file
         if 'LLC' in config_file:
+            # print('LLC', config_file['LLC'])
             self.caches.update(LLC={'name': 'LLC', **config_file['LLC']})
+
+        if 'DIR' in config_file:
+            # print('DIR', config_file['DIR'])
+            self.caches.update(DIR={'name': 'DIR', **config_file['DIR']})
 
         if verbose:
             print('P: caches', list(self.caches.keys()))
@@ -351,9 +364,13 @@ class NormalizedConfiguration:
         caches = util.combine_named(self.caches.values(), ({ 'name': 'LLC' },), *map(defaults.cache_core_defaults, cores))
         ptws = util.combine_named(self.ptws.values(), *map(defaults.ptw_core_defaults, cores))
 
+        # print("Caches_before_filter", caches)
+        # for k,cache in caches.items():
+        #     print(cache)
         # Remove caches that are inaccessible
         caches = filter_inaccessible(caches, itertools.chain(*path_root_names))
 
+        # print("Caches_after_filter", caches)
         # Follow paths and apply default sizings
         caches = util.combine_named(caches.values(), defaults.list_defaults(cores, caches))
 
@@ -474,6 +491,8 @@ def parse_config(*configs, module_dir=None, branch_dir=None, btb_dir=None, pref_
         lhs.merge(rhs)
         return lhs
     merged_config = functools.reduce(do_merge, (NormalizedConfiguration(c, verbose=verbose) for c in configs))
+    # print("Merged Config")
+    # print(merged_config.caches)
 
     contexts = dict(
         branch_context = modules.ModuleSearchContext(list_dirs('branch', branch_dir or []), verbose=verbose),
@@ -485,7 +504,8 @@ def parse_config(*configs, module_dir=None, branch_dir=None, btb_dir=None, pref_
         for k,v in contexts.items():
             print(k, v.paths)
     elements, module_info, config_file = merged_config.apply_defaults_in(**contexts, verbose=verbose)
-
+    # print("Elements")
+    # print(elements['caches'])
     if compile_all_modules:
         modules_to_compile = [*set(itertools.chain(*(d.keys() for d in module_info.values())))]
     else:

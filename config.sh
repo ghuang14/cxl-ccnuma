@@ -97,6 +97,9 @@ if __name__ == '__main__':
 
     with config.filewrite.FileWriter(bindir_name=bindir_name, objdir_name=objdir_name, makedir_name=args.makedir, verbose=args.verbose) as wr:
         for c in parsed_configs:
+        #     print("Writing configuration:")
+        #     print(c)
+        #     print("Writing configuration done.")
             wr.write_files(c)
 
 # vim: set filetype=python:

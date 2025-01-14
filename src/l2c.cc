@@ -74,8 +74,7 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
   switch (state.state_) {
   case STATE::I: {
     switch (handle_pkt.type.front()) {
-    case request_state::TRANSLATION:
-    case request_state::LOAD: {
+    case request_state::GETS: {
       fwd_pkt.type_ = request_state::GETS;
       to_allocate.second.state_ = STATE::IS;
       break;
@@ -100,8 +99,7 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
   case STATE::E_IL0:
   case STATE::MM_IL0: {
     switch (handle_pkt.type.front()) {
-    case request_state::TRANSLATION:
-    case request_state::LOAD: {
+    case request_state::GETS: {
       LOG("Warn: should stall here:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
       fwd_pkt.type_ = request_state::GETS;
       break;
@@ -115,29 +113,6 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
   }
 
   return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
-}
-
-template <>
-inline bool CACHE::handle_write<2>(const tag_lookup_type& handle_pkt)
-{
-
-  if constexpr (champsim::debug_print) {
-    fmt::print("[{}] {} instr_id: {} address: {} v_address: {} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__, handle_pkt.instr_id,
-               handle_pkt.address, handle_pkt.v_address, request_state_names.at(champsim::to_underlying(handle_pkt.type.front())),
-               handle_pkt.prefetch_from_this, current_time.time_since_epoch() / clock_period);
-  }
-
-  mshr_type to_allocate{handle_pkt, current_time};
-  to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
-  inflight_writes.push_back({to_allocate, {STATE::I}});
-  if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
-    LOG("Warn: Store buffer full");
-  }
-  LOG("Handle Write: add", handle_pkt.address, request_state_names.at(champsim::to_underlying(to_allocate.type.front())));
-
-  sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.type.front()), handle_pkt.cpu});
-
-  return true;
 }
 
 template <>
@@ -418,6 +393,29 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
 }
 
 template <>
+inline bool CACHE::handle_write<2>(const tag_lookup_type& handle_pkt)
+{
+
+  if constexpr (champsim::debug_print) {
+    fmt::print("[{}] {} instr_id: {} address: {} v_address: {} type: {} local_prefetch: {} cycle: {}\n", NAME, __func__, handle_pkt.instr_id,
+               handle_pkt.address, handle_pkt.v_address, request_state_names.at(champsim::to_underlying(handle_pkt.type.front())),
+               handle_pkt.prefetch_from_this, current_time.time_since_epoch() / clock_period);
+  }
+
+  mshr_type to_allocate{handle_pkt, current_time};
+  to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+  inflight_writes.push_back({to_allocate, {STATE::I}});
+  if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
+    LOG("Warn: Store buffer full");
+  }
+  LOG("Handle Write: add", handle_pkt.address, request_state_names.at(champsim::to_underlying(to_allocate.type.front())));
+
+  sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.type.front()), handle_pkt.cpu});
+
+  return true;
+}
+
+template <>
 inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
 {
   if constexpr (champsim::debug_print) {
@@ -455,38 +453,29 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
 
   } else {
     LOG("Handle Miss: add", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())), cache_block_state_names.at(champsim::to_underlying(state_.state_)));
+        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())), request_state_names.at(champsim::to_underlying(mshr_pkt.type_)),
+        cache_block_state_names.at(champsim::to_underlying(state_.state_)));
     if (mshr_full) { // not enough MSHR resource
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
-    assert(state_.stable());
-    switch (state_.state_) {
-    case STATE::I: {
-      const bool send_to_coh = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
-      mshr_pkt.type_ = request_type::GETS;
-      bool success = send_to_coh ? lower_level->add_coh_req(mshr_pkt) : lower_level->add_pq(mshr_pkt);
+    const bool send_to_pq = (!prefetch_as_load && handle_pkt.type.front() == request_state::PREFETCH);
+    bool success = false;
+    if (send_to_pq) {
+      success = lower_level->add_pq(mshr_pkt);
+    }
 
-      if (!success) {
-        return false;
-      }
-
-      // Allocate an MSHR
-      if (mshr_pkt.response_requested) {
-        MSHR.emplace_back(std::move(to_allocate));
-      }
-
-      sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.type.front()), handle_pkt.cpu});
-      return true;
+    switch (mshr_pkt.type_) {
+    case request_state::GETS:
+    case request_state::RFO: {
+      success = lower_level->add_rq(mshr_pkt);
       break;
     }
-    case STATE::S:
     default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(mshr_pkt.type_)), "forward to CohQueue");
+      success = lower_level->add_coh_req(mshr_pkt);
       break;
     }
-
-    const bool send_to_rq = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
-    bool success = send_to_rq ? lower_level->add_rq(mshr_pkt) : lower_level->add_pq(mshr_pkt);
 
     if (!success) {
       return false;
@@ -505,6 +494,8 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
 template <>
 long CACHE::cache_operate<2>()
 {
+  // todo(gh14): temporarily only support L2i/L2d
+
   long progress{0};
   auto is_ready = [time = current_time](const auto& entry) {
     return entry.event_cycle <= time;

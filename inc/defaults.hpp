@@ -130,6 +130,16 @@ const auto default_llc = champsim::cache_builder<champsim::cache_builder_module_
                              .reset_wq_checks_full_addr()
                              .prefetch_activate(access_type::LOAD, access_type::PREFETCH);
 
+const auto default_dir = champsim::cache_builder<champsim::cache_builder_module_type_holder<no>, champsim::cache_builder_module_type_holder<lru>>{}
+                             .name("DIR")
+                             .sets_factor(2048)
+                             .ways(16)
+                             .pq_size(32)
+                             .offset_bits(champsim::data::bits{LOG2_BLOCK_SIZE})
+                             .reset_prefetch_as_load()
+                             .reset_virtual_prefetch()
+                             .reset_wq_checks_full_addr();
+
 const auto default_ptw = champsim::ptw_builder{}.bandwidth_factor(2).mshr_factor(5).add_pscl(5, 1, 2).add_pscl(4, 1, 4).add_pscl(3, 2, 4).add_pscl(2, 4, 8);
 } // namespace champsim::defaults
 

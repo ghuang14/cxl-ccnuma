@@ -448,39 +448,29 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
 
   } else {
     LOG("Handle Miss: add", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())), cache_block_state_names.at(champsim::to_underlying(state_.state_)));
+        request_state_names.at(champsim::to_underlying(to_allocate.first.type.front())), request_state_names.at(champsim::to_underlying(mshr_pkt.type_)),
+        cache_block_state_names.at(champsim::to_underlying(state_.state_)));
     if (mshr_full) { // not enough MSHR resource
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
-    assert(state_.stable());
-    switch (state_.state_) {
-    case STATE::I: {
-      const bool send_to_coh = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
-      mshr_pkt.type_ = request_type::GETS;
-      bool success = send_to_coh ? lower_level->add_coh_req(mshr_pkt) : lower_level->add_pq(mshr_pkt);
+    const bool send_to_pq = (!prefetch_as_load && handle_pkt.type.front() == request_state::PREFETCH);
+    bool success = false;
+    if (send_to_pq) {
+      success = lower_level->add_pq(mshr_pkt);
+    }
 
-      if (!success) {
-        return false;
-      }
-
-      // Allocate an MSHR
-      if (mshr_pkt.response_requested) {
-        MSHR.emplace_back(std::move(to_allocate));
-      }
-
-      sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.type.front()), handle_pkt.cpu});
-      return true;
+    switch (mshr_pkt.type_) {
+    case request_state::GETS:
+    case request_state::RFO: {
+      success = lower_level->add_rq(mshr_pkt);
       break;
     }
-    default: {
-      LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(state_.state_)));
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(mshr_pkt.type_)), "forward to CohQueue");
+      success = lower_level->add_coh_req(mshr_pkt);
       break;
     }
-    }
-
-    const bool send_to_rq = (prefetch_as_load || handle_pkt.type.front() != request_state::PREFETCH);
-    bool success = send_to_rq ? lower_level->add_rq(mshr_pkt) : lower_level->add_pq(mshr_pkt);
 
     if (!success) {
       return false;
