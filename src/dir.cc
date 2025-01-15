@@ -74,14 +74,10 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
   switch (state.state_) {
   case STATE::I: {
     switch (handle_pkt.type.front()) {
-    case request_state::TRANSLATION:
-    case request_state::LOAD: {
-      fwd_pkt.type_ = request_state::GETS;
-      to_allocate.second.state_ = STATE::IS;
-      break;
-    }
-    case request_state::WRITE: {
-      fwd_pkt.type_ = request_state::RFO;
+    case request_state::GETX:
+    case request_state::GETS: {
+      fwd_pkt.type_ = request_state::MEMORY_READ;
+      to_allocate.second.state_ = STATE::IM;
       break;
     }
     default:
@@ -89,12 +85,10 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
     }
     break;
   }
-  case STATE::IS:
-  case STATE::IM:
-  case STATE::SM: {
+  case STATE::M: {
     switch (handle_pkt.type.front()) {
-    case request_state::TRANSLATION:
-    case request_state::LOAD: {
+    case request_state::GETX:
+    case request_state::GETS: {
       LOG("Warn: should stall here:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
       fwd_pkt.type_ = request_state::GETS;
       break;
@@ -123,7 +117,7 @@ inline void CACHE::finish_packet<4>(const response_type& packet)
     assert(0);
   }
 
-  LOG("Handle Finish packet:", response_state_names.at(champsim::to_underlying(packet.type_)), packet.address,
+  LOG("Handle Finish packet:", packet.address, response_state_names.at(champsim::to_underlying(packet.type_)),
       cache_block_state_names.at(champsim::to_underlying(mshr_entry->second.state_)));
 
   // MSHR holds the most updated information about this request
@@ -208,7 +202,7 @@ inline bool CACHE::handle_fill<4>(const std::pair<mshr_type, STATE>& fill_mshr, 
     // if now stable to move forward, issue the replacement; else wait for the next cycle
     auto block_ = get_way(pending_replacement.get().at(index_addr).first.address);
     assert(block_.has_value());
-    if (block_.value().second.stable()) {
+    if (block_.value()->second.stable()) {
       way = std::find_if(set_begin, set_end, matches_address(pending_replacement.get().at(index_addr).first.address));
       pending_replacement.get().erase(index_addr);
     } else {
@@ -426,8 +420,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
   auto way_ = get_way(handle_pkt.address);
-  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value().second : STATE{STATE::I}) : mshr_entry->second;
-  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<1>(handle_pkt, state_);
+  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value()->second : STATE{STATE::I}) : mshr_entry->second;
+  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<4>(handle_pkt, state_);
 
   if (mshr_entry != MSHR.end()) // miss already inflight
   {
@@ -461,8 +455,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     }
 
     switch (mshr_pkt.type_) {
-    case request_state::GETS:
-    case request_state::RFO: {
+    case request_state::MEMORY_READ: {
+      mshr_pkt.to_return = handle_pkt.to_return;
       success = lower_level->add_rq(mshr_pkt);
       break;
     }

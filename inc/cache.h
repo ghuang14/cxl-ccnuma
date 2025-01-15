@@ -17,6 +17,8 @@
 #ifndef CACHE_H
 #define CACHE_H
 
+#include <bitset>
+#include <unordered_map>
 #ifdef CHAMPSIM_MODULE
 #define SET_ASIDE_CHAMPSIM_MODULE
 #undef CHAMPSIM_MODULE
@@ -174,6 +176,7 @@ private:
   template <int level>
   std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<std::pair<mshr_type, STATE>, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
+  std::pair<std::pair<mshr_type, STATE>, response_type> mshr_and_forward_packet(const response_type& resp_pkt, const std::pair<mshr_type, STATE>& mshr_entry);
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
@@ -193,6 +196,7 @@ public:
   champsim::chrono::clock::duration FILL_LATENCY;
   champsim::data::bits OFFSET_BITS;
   set_type block{static_cast<typename set_type::size_type>(NUM_SET * NUM_WAY)};
+  std::unordered_map<uint64_t, std::bitset<16 /* Todo(gh14): configurable maximum core size*/>> sharer_list{};
   champsim::bandwidth::maximum_type MAX_TAG, MAX_FILL;
   bool prefetch_as_load;
   bool match_offset_bits;
@@ -246,7 +250,7 @@ public:
 
   [[deprecated("Use get_set_index() instead.")]] [[nodiscard]] uint64_t get_set(uint64_t address) const;
   [[deprecated("This function should not be used to access the blocks directly.")]] [[nodiscard]] uint64_t get_way(uint64_t address, uint64_t set) const;
-  [[nodiscard]] std::optional<std::pair<BLOCK, STATE>> get_way(champsim::address address) const;
+  [[nodiscard]] std::optional<set_type::const_iterator> get_way(champsim::address address) const;
 
   long invalidate_entry(champsim::address inval_addr);
   bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata);

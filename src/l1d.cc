@@ -85,7 +85,8 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
       break;
     }
     default:
-      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.type.front())));
+      LOG("Warn: unexpected request type from cpu", handle_pkt.cpu, ":", handle_pkt.address,
+          request_state_names.at(champsim::to_underlying(handle_pkt.type.front())));
     }
     break;
   }
@@ -123,7 +124,7 @@ inline void CACHE::finish_packet<1>(const response_type& packet)
     assert(0);
   }
 
-  LOG("Handle Finish packet:", response_state_names.at(champsim::to_underlying(packet.type_)), packet.address,
+  LOG("Handle Finish packet:", packet.address, response_state_names.at(champsim::to_underlying(packet.type_)),
       cache_block_state_names.at(champsim::to_underlying(mshr_entry->second.state_)));
 
   // MSHR holds the most updated information about this request
@@ -208,7 +209,7 @@ inline bool CACHE::handle_fill<1>(const std::pair<mshr_type, STATE>& fill_mshr, 
     // if now stable to move forward, issue the replacement; else wait for the next cycle
     auto block_ = get_way(pending_replacement.get().at(index_addr).first.address);
     assert(block_.has_value());
-    if (block_.value().second.stable()) {
+    if (block_.value()->second.stable()) {
       way = std::find_if(set_begin, set_end, matches_address(pending_replacement.get().at(index_addr).first.address));
       pending_replacement.get().erase(index_addr);
     } else {
@@ -426,7 +427,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
   auto way_ = get_way(handle_pkt.address);
-  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value().second : STATE{STATE::I}) : mshr_entry->second;
+  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value()->second : STATE{STATE::I}) : mshr_entry->second;
   auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<1>(handle_pkt, state_);
 
   if (mshr_entry != MSHR.end()) // miss already inflight

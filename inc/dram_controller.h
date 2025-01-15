@@ -111,6 +111,15 @@ struct DRAM_CHANNEL final : public champsim::operable {
     std::vector<uint64_t> instr_depend_on_me{};
     std::vector<std::deque<response_type>*> to_return{};
 
+    enum MemReqType {
+      // None
+      None = 0,
+      MEM_READ,
+      MEM_WRITE,
+      // debug
+      NUM_TYPES,
+    } type_{None};
+
     explicit request_type(const typename champsim::channel::request_type& req);
   };
   using value_type = request_type;
@@ -219,5 +228,9 @@ public:
 
   [[nodiscard]] champsim::data::bytes size() const;
 };
+
+using namespace std::literals::string_view_literals;
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(DRAM_CHANNEL::request_type::MemReqType::NUM_TYPES)> dram_req_state_names{
+    "None"sv, "MEM_READ"sv, "MEM_WRITE"sv};
 
 #endif

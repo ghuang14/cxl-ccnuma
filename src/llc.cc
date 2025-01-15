@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bitset>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -49,6 +50,12 @@ std::pair<CACHE::mshr_type, champsim::cache_block_state> CACHE::mshr_type::merge
   return {retval, retstate};
 }
 
+std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::response_type>
+CACHE::mshr_and_forward_packet(const CACHE::response_type& resp_pkt, const std::pair<CACHE::mshr_type, CACHE::STATE>& mshr_entry)
+{
+  return {mshr_entry, resp_pkt};
+}
+
 template <>
 std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE::mshr_and_forward_packet<3>(const CACHE::tag_lookup_type& handle_pkt,
                                                                                                             STATE state)
@@ -72,12 +79,11 @@ std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::request_type> CACHE:
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
 
   switch (state.state_) {
-  case STATE::I: {
+  case STATE::NP: {
     switch (handle_pkt.type.front()) {
-    case request_state::TRANSLATION:
-    case request_state::LOAD: {
+    case request_state::GETS: {
       fwd_pkt.type_ = request_state::GETS;
-      to_allocate.second.state_ = STATE::IS;
+      to_allocate.second.state_ = STATE::ISS;
       break;
     }
     case request_state::WRITE: {
@@ -115,6 +121,7 @@ inline void CACHE::finish_packet<3>(const response_type& packet)
 {
 
   auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
+  auto cur_state = mshr_entry->second.state_;
   auto first_unreturned = std::find_if(MSHR.begin(), MSHR.end(), [](auto x) { return x.first.data_promise.has_unknown_readiness(); });
 
   // sanity check
@@ -123,69 +130,11 @@ inline void CACHE::finish_packet<3>(const response_type& packet)
     assert(0);
   }
 
-  LOG("Handle Finish packet:", response_state_names.at(champsim::to_underlying(packet.type_)), packet.address,
+  LOG("Handle Finish packet:", packet.address, response_state_names.at(champsim::to_underlying(packet.type_)),
       cache_block_state_names.at(champsim::to_underlying(mshr_entry->second.state_)));
 
-  // MSHR holds the most updated information about this request
-  switch (packet.type_) {
-  case response_state::Data_Exclusive: {
-    if (mshr_entry->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr_entry->first.data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
-      mshr_entry->second.state_ = champsim::cache_block_state::E;
-    } else if (mshr_entry->second.state_ == champsim::cache_block_state::IM || mshr_entry->second.state_ == champsim::cache_block_state::SM) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr_entry->first.data_promise =
-          champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)}; // Todo(gh14): check latency
-      mshr_entry->second.state_ = champsim::cache_block_state::E;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS PF_Inst_IS
-      LOG("Warn: unexpected transition:", mshr_entry->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::Data: {
-    if (mshr_entry->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr_entry->first.data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
-      mshr_entry->second.state_ = champsim::cache_block_state::S;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS PF_Inst_IS
-      LOG("Warn: unexpected transition:", mshr_entry->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::Data_Stale: {
-    if (mshr_entry->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr_entry->first.data_promise =
-          champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)}; // Todo(gh14): check latency
-      mshr_entry->second.state_ = champsim::cache_block_state::I;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS
-      LOG("Warn: unexpected transition:", mshr_entry->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::None: {
-    LOG("Warn: unexpected response state type:", response_state_names.at(champsim::to_underlying(packet.type_)),
-        cache_block_state_names.at(champsim::to_underlying(mshr_entry->second.state_)));
-    break;
-  }
-  default: {
-    LOG("Warn: unexpected transition:", mshr_entry->second.state_, packet.type_, "should recv from req channel.");
-  }
-  }
-
-  if constexpr (champsim::debug_print) {
-    fmt::print("[{}_MSHR] finish_packet instr_id: {} address: {} data: {} type: {} current: {}\n", this->NAME, mshr_entry->first.instr_id,
-               mshr_entry->first.address, mshr_entry->first.data_promise->data, request_state_names.at(champsim::to_underlying(mshr_entry->first.type.front())),
-               current_time.time_since_epoch() / clock_period);
-  }
+  auto [new_mshr_entry, to_send] = mshr_and_forward_packet(packet, *mshr_entry);
+  *mshr_entry = new_mshr_entry;
 
   if (mshr_entry->second.stable())
     std::iter_swap(mshr_entry, first_unreturned);
@@ -208,7 +157,7 @@ inline bool CACHE::handle_fill<3>(const std::pair<mshr_type, STATE>& fill_mshr, 
     // if now stable to move forward, issue the replacement; else wait for the next cycle
     auto block_ = get_way(pending_replacement.get().at(index_addr).first.address);
     assert(block_.has_value());
-    if (block_.value().second.stable()) {
+    if (block_.value()->second.stable()) {
       way = std::find_if(set_begin, set_end, matches_address(pending_replacement.get().at(index_addr).first.address));
       pending_replacement.get().erase(index_addr);
     } else {
@@ -399,7 +348,7 @@ inline bool CACHE::handle_write<3>(const tag_lookup_type& handle_pkt)
 
   mshr_type to_allocate{handle_pkt, current_time};
   to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
-  inflight_writes.push_back({to_allocate, {STATE::I}});
+  inflight_writes.push_back({to_allocate, {STATE::NP}});
   if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
     LOG("Warn: Store buffer full");
   }
@@ -426,8 +375,8 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
   auto way_ = get_way(handle_pkt.address);
-  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value().second : STATE{STATE::I}) : mshr_entry->second;
-  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<1>(handle_pkt, state_);
+  STATE state_ = (mshr_entry == MSHR.end()) ? (way_.has_value() ? way_.value()->second : STATE{STATE::NP}) : mshr_entry->second;
+  auto [to_allocate, mshr_pkt] = mshr_and_forward_packet<3>(handle_pkt, state_);
 
   if (mshr_entry != MSHR.end()) // miss already inflight
   {
@@ -454,6 +403,12 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
+    std::bitset<16> sharer_mask{};
+    sharer_mask.set(handle_pkt.cpu);
+    auto idx = handle_pkt.address.to<uint64_t>();
+    sharer_list.erase(idx);
+    sharer_list.insert({idx, sharer_mask});
+
     const bool send_to_pq = (!prefetch_as_load && handle_pkt.type.front() == request_state::PREFETCH);
     bool success = false;
     if (send_to_pq) {
@@ -461,8 +416,7 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
     }
 
     switch (mshr_pkt.type_) {
-    case request_state::GETS:
-    case request_state::RFO: {
+    case request_state::GETS: {
       success = lower_level->add_rq(mshr_pkt);
       break;
     }
