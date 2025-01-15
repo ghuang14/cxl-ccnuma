@@ -49,8 +49,7 @@ CACHE::mshr_entry CACHE::mshr_type::merge<3>(mshr_entry predecessor, mshr_entry 
   return {retval, retstate};
 }
 
-std::pair<std::pair<CACHE::mshr_type, CACHE::STATE>, CACHE::response_type>
-CACHE::mshr_and_forward_packet(const CACHE::response_type& resp_pkt, const std::pair<CACHE::mshr_type, CACHE::STATE>& mshr_entry)
+std::pair<CACHE::mshr_entry, CACHE::response_type> CACHE::mshr_and_forward_packet(const CACHE::response_type& resp_pkt, const mshr_entry& mshr_entry)
 {
   return {mshr_entry, resp_pkt};
 }
@@ -345,13 +344,13 @@ inline bool CACHE::handle_write<3>(const tag_lookup_type& handle_pkt)
                handle_pkt.prefetch_from_this, current_time.time_since_epoch() / clock_period);
   }
 
-  mshr_type to_allocate{handle_pkt, current_time};
-  to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
-  inflight_writes.push_back({to_allocate, {STATE::NP}});
+  mshr_entry to_allocate{{handle_pkt, current_time}, {STATE::NP}};
+  to_allocate.first.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+  inflight_writes.push_back(to_allocate);
   if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
     LOG("Warn: Store buffer full");
   }
-  LOG("Handle Write: add", handle_pkt.address, request_state_names.at(champsim::to_underlying(to_allocate.reqs.front().type_)));
+  LOG("Handle Write: add", handle_pkt.address, request_state_names.at(champsim::to_underlying(to_allocate.first.reqs.front().type_)));
 
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
 
