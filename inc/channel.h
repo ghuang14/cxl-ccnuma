@@ -116,7 +116,7 @@ class channel
       NUM_TYPES,
     } type_{None};
 
-    std::vector<std::deque<response>*> to_return{}; // indicate the response to return
+    std::vector<std::deque<response>*> to_return{}; // note: indicate the response channel to return, might add into response type on demand
   };
 
   struct response {
