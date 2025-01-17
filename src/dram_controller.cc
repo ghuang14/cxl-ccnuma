@@ -526,7 +526,7 @@ DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::reque
   asid[1] = req.asid[1];
 }
 
-bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel* ul)
+bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel*)
 {
   auto& channel = channels[address_mapping.get_channel(packet.address)];
 

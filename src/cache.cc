@@ -405,7 +405,7 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
   assert(way_idx >= 0);
   inflight_writes.push_back({to_allocate, {STATE::I}});
   if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
-    LOG("Warn: Store buffer full");
+    LOG("Warn: LFB full");
   }
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
 

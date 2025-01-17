@@ -204,7 +204,7 @@ class MEMORY_CONTROLLER : public champsim::operable
   const champsim::data::bytes channel_width;
 
   void initiate_requests();
-  bool add_rq(const request_type& packet, champsim::channel* ul);
+  bool add_rq(const request_type& packet, [[maybe_unused]] champsim::channel* ul);
   bool add_wq(const request_type& packet);
 
   const DRAM_ADDRESS_MAPPING address_mapping;

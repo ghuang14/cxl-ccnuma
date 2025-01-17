@@ -130,15 +130,13 @@ private:
   bool try_hit(const tag_lookup_type& handle_pkt);
 
   template <int level>
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr, bool is_wc_buffer);
+  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
 
   template <int level>
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_miss(const tag_lookup_type& handle_pkt);
 
-  template <int level>
-  bool handle_write(const tag_lookup_type& handle_pkt);
   bool handle_write(const tag_lookup_type& handle_pkt);
 
   template <int level>
@@ -195,7 +193,7 @@ public:
   uint32_t cpu = 0;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
-  uint32_t STORE_BUFFER_SIZE = 56; // note: skylake store buffer size
+  uint32_t STORE_BUFFER_SIZE = 12; // note: skylake LFB size
   std::size_t PQ_SIZE;
   champsim::chrono::clock::duration HIT_LATENCY;
   champsim::chrono::clock::duration FILL_LATENCY;
@@ -213,9 +211,7 @@ public:
   stats_type sim_stats, roi_stats;
 
   std::deque<mshr_entry> MSHR;
-  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_MSHR_Replacement{};
-  std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending store requests
-  std::map<uint64_t, std::pair<mshr_type, request_type>> pending_wc_buffer_Replacement{};
+  std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
   long operate() final;
   long default_operate();
