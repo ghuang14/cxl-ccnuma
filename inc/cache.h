@@ -113,6 +113,7 @@ public:
 
     std::vector<uint64_t> instr_depend_on_me{};
     std::vector<std::deque<response_type>*> to_return{};
+    int32_t replacement_idx{-1};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
 
@@ -155,7 +156,8 @@ public:
   using mshr_entry = std::pair<mshr_type, STATE>;
 
 private:
-  static BLOCK fill_block(mshr_entry mshr, uint32_t metadata);
+  static BLOCK fill_block(mshr_type mshr, uint32_t metadata);
+  static cache_line fill_block(mshr_entry mshr, uint32_t metadata);
   using set_type = std::vector<cache_line>;
 
   std::pair<set_type::iterator, set_type::iterator> get_set_span(champsim::address address);

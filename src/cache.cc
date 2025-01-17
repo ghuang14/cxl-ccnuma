@@ -151,15 +151,31 @@ CACHE::mshr_entry CACHE::mshr_type::merge(mshr_entry predecessor, mshr_entry suc
   return {retval, {STATE::I}};
 }
 
-auto CACHE::fill_block(mshr_entry mshr, uint32_t metadata) -> BLOCK
+auto CACHE::fill_block(mshr_entry mshr, uint32_t metadata) -> cache_line
+{
+  CACHE::cache_line to_fill;
+
+  to_fill.first.valid = true;
+  to_fill.first.prefetch = mshr.first.prefetch_from_this;
+  to_fill.first.dirty = (mshr.first.reqs.front().type_ == request_state::WRITE);
+  to_fill.first.address = mshr.first.address;
+  to_fill.first.v_address = mshr.first.v_address;
+  to_fill.first.data = mshr.first.data_promise->data;
+  to_fill.first.pf_metadata = metadata;
+  to_fill.second = mshr.second;
+
+  return to_fill;
+}
+
+auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
 {
   CACHE::BLOCK to_fill;
   to_fill.valid = true;
-  to_fill.prefetch = mshr.first.prefetch_from_this;
-  to_fill.dirty = (mshr.first.reqs.front().type_ == request_state::WRITE);
-  to_fill.address = mshr.first.address;
-  to_fill.v_address = mshr.first.v_address;
-  to_fill.data = mshr.first.data_promise->data;
+  to_fill.prefetch = mshr.prefetch_from_this;
+  to_fill.dirty = (mshr.reqs.front().type_ == request_state::WRITE);
+  to_fill.address = mshr.address;
+  to_fill.v_address = mshr.v_address;
+  to_fill.data = mshr.data_promise->data;
   to_fill.pf_metadata = metadata;
 
   return to_fill;
@@ -169,101 +185,58 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
 {
   cpu = fill_mshr.first.cpu;
 
-  // find victim
+  // find if pending replacement is already finished
+  assert(fill_mshr.first.replacement_idx != -1);
+  int32_t way_idx = fill_mshr.first.replacement_idx;
   auto [set_begin, set_end] = get_set_span(fill_mshr.first.address);
-  auto way = std::find_if_not(set_begin, set_end, [](auto x) { return x.first.valid; });
-  if (way == set_end) {
-    way = std::next(set_begin, impl_find_victim(fill_mshr.first.cpu, fill_mshr.first.instr_id, get_set_index(fill_mshr.first.address), &(set_begin->first),
-                                                fill_mshr.first.ip, fill_mshr.first.address, translate_request_state(fill_mshr.first.reqs.front().type_)));
-  }
-  assert(set_begin <= way);
-  assert(way <= set_end);
-  assert(way != set_end || fill_mshr.first.reqs.front().type_ != request_state::WRITE); // Writes may not bypass
-  const auto way_idx = std::distance(set_begin, way);                                   // cast protected by earlier assertion
+  auto way = std::next(set_begin, way_idx);
+  assert(way != set_end && way->first.pending_replacement);
+  if (!way->first.valid) {
+    // replacement finished
 
-  if constexpr (champsim::debug_print) {
-    fmt::print("[{}] {} instr_id: {} address: {} v_address: {} set: {} way: {} type: {} prefetch_metadata: {} cycle_enqueued: {} cycle: {}\n", NAME, __func__,
-               fill_mshr.first.instr_id, fill_mshr.first.address, fill_mshr.first.v_address, get_set_index(fill_mshr.first.address), way_idx,
-               request_state_names.at(champsim::to_underlying(fill_mshr.first.reqs.front().type_)), fill_mshr.first.data_promise->pf_metadata,
-               (fill_mshr.first.time_enqueued.time_since_epoch()) / clock_period, (current_time.time_since_epoch()) / clock_period);
-  }
+    champsim::address evicting_address = module_address(*way);
+    auto metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.first.address), way_idx,
+                                                    (fill_mshr.first.reqs.front().type_ == request_state::PREFETCH), evicting_address,
+                                                    fill_mshr.first.data_promise->pf_metadata);
+    impl_replacement_cache_fill(fill_mshr.first.cpu, get_set_index(fill_mshr.first.address), way_idx, module_address(fill_mshr), fill_mshr.first.ip,
+                                evicting_address, translate_request_state(fill_mshr.first.reqs.front().type_));
 
-  if (way != set_end && way->first.valid && way->first.dirty) {
-    request_type writeback_packet;
-
-    writeback_packet.cpu = fill_mshr.first.cpu;
-    writeback_packet.address = way->first.address;
-    writeback_packet.data = way->first.data;
-    writeback_packet.instr_id = fill_mshr.first.instr_id;
-    writeback_packet.ip = champsim::address{};
-    writeback_packet.type_ = request_state::WRITE;
-    writeback_packet.pf_metadata = way->first.pf_metadata;
-    writeback_packet.response_requested = false;
-
-    if constexpr (champsim::debug_print) {
-      fmt::print("[{}] {} evict address: {:#x} v_address: {:#x} prefetch_metadata: {}\n", NAME, __func__, writeback_packet.address, writeback_packet.v_address,
-                 fill_mshr.first.data_promise->pf_metadata);
-    }
-
-    auto success = lower_level->add_wq(writeback_packet);
-    if (!success) {
-      return false;
-    }
-  }
-
-  champsim::address evicting_address{};
-  if (way != set_end && way->first.valid) {
-    evicting_address = module_address(*way);
-  }
-
-  auto metadata_thru =
-      impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.first.address), way_idx,
-                                 (fill_mshr.first.reqs.front().type_ == request_state::PREFETCH), evicting_address, fill_mshr.first.data_promise->pf_metadata);
-  impl_replacement_cache_fill(fill_mshr.first.cpu, get_set_index(fill_mshr.first.address), way_idx, module_address(fill_mshr), fill_mshr.first.ip,
-                              evicting_address, translate_request_state(fill_mshr.first.reqs.front().type_));
-
-  if (way != set_end) {
-    if (way->first.valid && way->first.prefetch) {
-      ++sim_stats.pf_useless;
-    }
+    // Todo(gh14): correct prefetch stats, now the valid bit should always be set as false
+    // if (way->first.valid && way->first.prefetch) {
+    //   ++sim_stats.pf_useless;
+    // }
 
     if (fill_mshr.first.reqs.front().type_ == request_state::PREFETCH) {
       ++sim_stats.pf_fill;
     }
 
-    way->first = fill_block(fill_mshr, metadata_thru);
-  }
+    *way = fill_block(fill_mshr, metadata_thru);
+    way->first.pending_replacement = false;
 
-  // COLLECT STATS
-  if (fill_mshr.first.reqs.front().type_ != request_state::PREFETCH)
-    sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
-  sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
+    // COLLECT STATS
+    if (fill_mshr.first.reqs.front().type_ != request_state::PREFETCH)
+      sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
+    sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
 
-  response_type response{fill_mshr.first.address, fill_mshr.first.v_address, fill_mshr.first.data_promise->data, metadata_thru,
-                         fill_mshr.first.instr_depend_on_me};
-  for (auto* ret : fill_mshr.first.to_return) {
-    ret->push_back(response);
-  }
-
-  return true;
-}
-
-bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
-{
-  cpu = handle_pkt.cpu;
-
-  // check if the address is in the LFB
-  auto ways = std::find_if(std::begin(inflight_writes), std::end(inflight_writes), matches_address(handle_pkt.address));
-  auto found_hit_in_lfb = (ways != std::end(inflight_writes));
-  if (found_hit_in_lfb) {
-    sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
-
-    response_type response{handle_pkt.address, handle_pkt.v_address, ways->first.data_promise->data, handle_pkt.pf_metadata, handle_pkt.instr_depend_on_me};
-    for (auto* ret : handle_pkt.to_return) {
+    auto triggered_request = std::cbegin(fill_mshr.first.reqs);
+    for (auto* ret : fill_mshr.first.to_return) {
+      response_type response{fill_mshr.first.address, fill_mshr.first.v_address, fill_mshr.first.data_promise->data, metadata_thru,
+                             fill_mshr.first.instr_depend_on_me};
+      // Todo(gh14): should have predefined resp type
+      response.type_ = response_state::None;
+      triggered_request++;
       ret->push_back(response);
     }
     return true;
   }
+  // replacement still on-going
+  return false;
+}
+
+// note: we check LFB in handle_write & handle_miss instead of try_hit, though it might not be logically right (wc buffer have more updated data than cache)
+bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
+{
+  cpu = handle_pkt.cpu;
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -393,8 +366,43 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
                handle_pkt.prefetch_from_this, current_time.time_since_epoch() / clock_period);
   }
 
+  // find victim
+  auto [set_begin, set_end] = get_set_span(handle_pkt.address);
+  auto way = std::find_if(set_begin, set_end, [](auto x) { return (!x.first.valid && !x.first.pending_replacement); });
+  if (way == set_end) {
+    way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first), handle_pkt.ip,
+                                                handle_pkt.address, translate_request_state(handle_pkt.reqs.front().type_)));
+  }
+  assert(set_begin <= way);
+  assert(way <= set_end);
+  assert(way != set_end || handle_pkt.reqs.front().type_ != request_state::WRITE); // Writes may not bypass
+  const auto way_idx = std::distance(set_begin, way);                              // cast protected by earlier assertion
+
+  // send replacement to lower level
+  // note: currently first try allocate/evict a cacheline for later write and then send the write to LFB
+  if (way != set_end && way->first.valid && way->first.dirty) {
+    request_type writeback_packet;
+
+    writeback_packet.cpu = handle_pkt.cpu;
+    writeback_packet.address = way->first.address;
+    writeback_packet.data = way->first.data;
+    writeback_packet.instr_id = handle_pkt.instr_id;
+    writeback_packet.ip = champsim::address{};
+    writeback_packet.type_ = request_state::WRITE;
+    writeback_packet.pf_metadata = way->first.pf_metadata;
+    writeback_packet.response_requested = false; // todo(gh14): w/o coherence requirements
+
+    auto success = lower_level->add_wq(writeback_packet);
+    if (!success) {
+      return false;
+    }
+  }
+
+  way->first.pending_replacement = true;
   mshr_type to_allocate{handle_pkt, current_time};
   to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+  to_allocate.replacement_idx = static_cast<int32_t>(way_idx);
+  assert(way_idx >= 0);
   inflight_writes.push_back({to_allocate, {STATE::I}});
   if (inflight_writes.size() >= STORE_BUFFER_SIZE) {
     LOG("Warn: Store buffer full");
@@ -487,6 +495,7 @@ long CACHE::default_operate()
   initiate_tag_bw.consume(pq_bandwidth_consumed);
 
   // Issue translations
+  // NOTE: be careful divide different coh reqs: req from WQ/RQ/PQ would check translation and then handle through handle_miss/handle_write
   std::for_each(std::begin(inflight_tag_check), std::end(inflight_tag_check), [this](auto& x) { this->issue_translation(x); });
   std::for_each(std::begin(translation_stash), std::end(translation_stash), [this](auto& x) { this->issue_translation(x); });
 
@@ -496,8 +505,13 @@ long CACHE::default_operate()
   progress += std::distance(last_not_missed, std::end(inflight_tag_check));
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
-  // Perform tag checks
-  // note: from inflight_tag_check (store pending req for index & TLB parallel lookups)
+  // for those req that need a cache entry (miss Load/Store/Prefetch) and already translated, find out its corresponding victim and send replacement msg while
+  // sending the req to lower level
+  // what if GETS/RFOs resps return before replacement is done? stash them in a separate queue (return_stash) and check if the replacement is done after
+  // handling all returns.
+  // Todo(gh14): per node write back buffer can be included to buffer writebacks
+
+  // trying to Perform tag checks note: from inflight_tag_check (store pending req for index & TLB parallel lookups)
   auto do_handle_miss = [this](const auto& pkt) {
     if (pkt.reqs.front().type_ == request_state::WRITE && !this->match_offset_bits) {
       return this->handle_write(pkt); // Treat writes (that is, writebacks) like fills

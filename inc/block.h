@@ -25,6 +25,7 @@ struct cache_block {
   bool valid = false;
   bool prefetch = false;
   bool dirty = false;
+  bool pending_replacement = false;
 
   champsim::address address{};
   champsim::address v_address{};

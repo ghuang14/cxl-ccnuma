@@ -49,9 +49,19 @@ CACHE::mshr_entry CACHE::mshr_type::merge<3>(mshr_entry predecessor, mshr_entry 
   return {retval, retstate};
 }
 
-std::pair<CACHE::mshr_entry, CACHE::response_type> CACHE::mshr_and_forward_packet(const CACHE::response_type& resp_pkt, const mshr_entry& mshr_entry)
+std::pair<CACHE::mshr_entry, CACHE::response_type> CACHE::mshr_and_forward_packet(const CACHE::response_type& resp_pkt, const mshr_entry& mshr_)
 {
-  return {mshr_entry, resp_pkt};
+  auto ret_pkt = resp_pkt;
+  auto mshr = mshr_;
+  switch (resp_pkt.type_) {
+  case response_state::MEMORY_DATA: {
+    ret_pkt.type_ = response_state::MEMORY_DATA;
+    break;
+  }
+  default:
+    LOG("Warn: unexpected response type:", response_state_names.at(champsim::to_underlying(resp_pkt.type_)));
+  }
+  return {mshr, ret_pkt};
 }
 
 template <>

@@ -301,8 +301,8 @@ inline bool CACHE::handle_fill<1>(const mshr_entry& fill_mshr, bool is_wc_buffer
     if (fill_mshr.first.reqs.front().type_ == request_state::PREFETCH) {
       ++sim_stats.pf_fill;
     }
-    way->first = fill_block(fill_mshr, metadata_thru);
-    way->second = fill_mshr.second; // note: update state
+    *way = fill_block(fill_mshr, metadata_thru);
+    // way->second = fill_mshr.second; // note: update state
     if (fill_mshr.first.reqs.front().type_ != request_state::PREFETCH)
       sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
     sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
@@ -329,17 +329,19 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt)
   cpu = handle_pkt.cpu;
 
   // check if the address is in the LFB
-  auto ways = std::find_if(std::begin(inflight_writes), std::end(inflight_writes), matches_address(handle_pkt.address));
-  auto found_hit_in_lfb = (ways != std::end(inflight_writes));
-  if (found_hit_in_lfb) {
-    sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
-
-    response_type response{handle_pkt.address, handle_pkt.v_address, ways->first.data_promise->data, handle_pkt.pf_metadata, handle_pkt.instr_depend_on_me};
-    for (auto* ret : handle_pkt.to_return) {
-      ret->push_back(response);
-    }
-    return true;
-  }
+  // note: LFB: write miss: check if in LFB & perform wc; read miss: check if in LFB & return as hit if found
+  // auto ways = std::find_if(std::begin(inflight_writes), std::end(inflight_writes), matches_address(handle_pkt.address));
+  // auto found_hit_in_lfb = (ways != std::end(inflight_writes));
+  // if (found_hit_in_lfb) {
+  //   sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
+  //   if (handle_pkt.reqs.front().type_ == request_state::LOAD || handle_pkt.reqs.front().type_ == request_state::TRANSLATION) {
+  //     response_type response{handle_pkt.address, handle_pkt.v_address, ways->first.data_promise->data, handle_pkt.pf_metadata,
+  //     handle_pkt.instr_depend_on_me}; for (auto* ret : handle_pkt.to_return) {
+  //       ret->push_back(response);
+  //     }
+  //     return true;
+  //   }
+  // }
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
