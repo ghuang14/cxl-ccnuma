@@ -51,6 +51,9 @@ class channel
 {
   struct response;
   struct request {
+    uint32_t from{std::numeric_limits<uint32_t>::max()};
+    uint32_t to{std::numeric_limits<uint32_t>::max()};
+
     bool forward_checked = false;
     bool is_translated = true;
     bool response_requested = true;
@@ -120,6 +123,9 @@ class channel
   };
 
   struct response {
+    uint32_t from{std::numeric_limits<uint32_t>::max()};
+    uint32_t to{std::numeric_limits<uint32_t>::max()};
+
     champsim::address address{};
     champsim::address v_address{};
     champsim::address data{};

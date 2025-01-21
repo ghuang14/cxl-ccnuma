@@ -96,6 +96,8 @@ struct DRAM_CHANNEL final : public champsim::operable {
   const DRAM_ADDRESS_MAPPING address_mapping;
 
   struct request_type {
+    uint32_t from{std::numeric_limits<uint32_t>::max()};
+    uint32_t to{std::numeric_limits<uint32_t>::max()};
     bool scheduled = false;
     bool forward_checked = false;
 

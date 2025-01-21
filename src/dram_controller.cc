@@ -17,11 +17,12 @@
 #include "dram_controller.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cfenv>
 #include <cmath>
 #include <fmt/core.h>
 
+#include "cache.h"
+#include "channel.h"
 #include "deadlock.h"
 #include "instruction.h"
 #include "logger.hpp"
@@ -125,6 +126,10 @@ long DRAM_CHANNEL::operate()
 
     for (auto& entry : WQ) {
       if (entry.has_value()) {
+        response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
+        for (auto* ret : entry.value().to_return) {
+          ret->push_back(response);
+        }
         ++progress;
       }
       entry.reset();
@@ -156,7 +161,9 @@ long DRAM_CHANNEL::finish_dbus_request()
     } else {
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
+    response.from = active_request->pkt->value().to;
     for (auto* ret : active_request->pkt->value().to_return) {
+      response.to = CACHE::channel_to_idx(ret);
       ret->push_back(response);
     }
 
@@ -465,7 +472,9 @@ void DRAM_CHANNEL::check_read_collision()
                                rq_it->value().instr_depend_on_me};
         assert(rq_it->value().type_ == request_type::MEM_READ);
         response.type_ = response_type::MEMORY_DATA;
+        response.from = rq_it->value().to;
         for (auto* ret : rq_it->value().to_return) {
+          response.to = CACHE::channel_to_idx(ret);
           ret->push_back(response);
         }
 
@@ -508,7 +517,10 @@ void MEMORY_CONTROLLER::initiate_requests()
   // Initiate read requests
   for (auto* ul : queues) {
     for (auto q : {std::ref(ul->RQ), std::ref(ul->PQ)}) {
-      auto [begin, end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), [ul, this](const auto& pkt) { return this->add_rq(pkt, ul); });
+      auto [begin, end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), [ul, this](const auto& pkt) {
+        LOG("DRAM", pkt.address, request_state_names.at(champsim::to_underlying(pkt.type_)));
+        return this->add_rq(pkt, ul);
+      });
       q.get().erase(begin, end);
     }
 
@@ -519,8 +531,13 @@ void MEMORY_CONTROLLER::initiate_requests()
 }
 
 DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::request_type& req)
-    : pf_metadata(req.pf_metadata), address(req.address), v_address(req.address), data(req.data), instr_depend_on_me(req.instr_depend_on_me),
-      type_(req.type_ == champsim::channel::request_type::MEMORY_READ ? MemReqType::MEM_READ : MemReqType::MEM_WRITE)
+    : from(req.from), to(req.to), pf_metadata(req.pf_metadata), address(req.address), v_address(req.address), data(req.data),
+      instr_depend_on_me(req.instr_depend_on_me), to_return({}),
+      type_((req.type_ == champsim::channel::request_type::MEMORY_READ || req.type_ == champsim::channel::request_type::TRANSLATION
+             || req.type_ == champsim::channel::request_type::LOAD || req.type_ == champsim::channel::request_type::PREFETCH
+             || req.type_ == champsim::channel::request_type::RFO)
+                ? MemReqType::MEM_READ
+                : MemReqType::MEM_WRITE)
 {
   asid[0] = req.asid[0];
   asid[1] = req.asid[1];
@@ -537,7 +554,7 @@ bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel*)
     rq_it->value().scheduled = false;
     rq_it->value().ready_time = current_time;
     if (packet.response_requested)
-      rq_it->value().to_return = packet.to_return; // packet.to_return;
+      rq_it->value().to_return = packet.to_return;
 
     return true;
   }
@@ -556,6 +573,8 @@ bool MEMORY_CONTROLLER::add_wq(const request_type& packet)
     wq_it->value().forward_checked = false;
     wq_it->value().scheduled = false;
     wq_it->value().ready_time = current_time;
+    if (packet.response_requested)
+      wq_it->value().to_return = packet.to_return;
 
     return true;
   }

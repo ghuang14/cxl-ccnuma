@@ -272,6 +272,9 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
   fetch_packet.v_address = begin->ip;
   fetch_packet.instr_id = begin->instr_id;
   fetch_packet.ip = begin->ip;
+  fetch_packet.cpu = cpu;
+  fetch_packet.from = CACHE::component_to_idx(cpu, "CPU_L1IBUS");
+  fetch_packet.to = CACHE::component_to_idx(cpu, "L1I");
 
   std::transform(begin, end, std::back_inserter(fetch_packet.instr_depend_on_me), [](const auto& instr) { return instr.instr_id; });
 
@@ -608,6 +611,9 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   data_packet.v_address = sq_entry.virtual_address;
   data_packet.instr_id = sq_entry.instr_id;
   data_packet.ip = sq_entry.ip;
+  data_packet.cpu = cpu;
+  data_packet.from = CACHE::component_to_idx(cpu, "CPU_L1DBUS");
+  data_packet.to = CACHE::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {
     fmt::print("[SQ] {} instr_id: {} vaddr: {:x}\n", __func__, data_packet.instr_id, data_packet.v_address);
@@ -622,6 +628,9 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   data_packet.v_address = lq_entry.virtual_address;
   data_packet.instr_id = lq_entry.instr_id;
   data_packet.ip = lq_entry.ip;
+  data_packet.cpu = cpu;
+  data_packet.from = CACHE::component_to_idx(cpu, "CPU_L1DBUS");
+  data_packet.to = CACHE::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {
     fmt::print("[LQ] {} instr_id: {} vaddr: {:#x}\n", __func__, data_packet.instr_id, data_packet.v_address);
@@ -832,7 +841,8 @@ bool CacheBus::issue_read(request_type data_packet)
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
   data_packet.cpu = cpu;
-  data_packet.type_ = request_type::request_state::LOAD;
+  data_packet.type_ = request_type::LOAD;
+  data_packet.to_return = {&lower_level->returned};
 
   return lower_level->add_rq(data_packet);
 }
@@ -842,7 +852,7 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
   data_packet.cpu = cpu;
-  data_packet.type_ = request_type::request_state::WRITE;
+  data_packet.type_ = request_type::WRITE;
   data_packet.response_requested = false;
 
   return lower_level->add_wq(data_packet);

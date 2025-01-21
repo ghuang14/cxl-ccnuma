@@ -18,7 +18,9 @@
 #define CACHE_H
 
 #include <bitset>
+#include <cassert>
 #include <unordered_map>
+#include <sys/types.h>
 #ifdef CHAMPSIM_MODULE
 #define SET_ASIDE_CHAMPSIM_MODULE
 #undef CHAMPSIM_MODULE
@@ -50,6 +52,12 @@
 #include "util/to_underlying.h" // for to_underlying
 #include "waitable.h"
 
+enum BaseComponent { LLC, DIR, DRAM, CPU_L1IBUS, CPU_L1DBUS, PTW, L1I, L1D, L2C, ITLB, DTLB, STLB, NUM_COMPONENTS };
+
+using namespace std::literals::string_view_literals;
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type_names{
+    "LLC"sv, "DIR"sv, "DRAM"sv, "CPU_L1IBUS"sv, "CPU_L1DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "L2C"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
+
 class CACHE : public champsim::operable
 {
   enum [[deprecated(
@@ -63,6 +71,9 @@ class CACHE : public champsim::operable
   using response_state = typename channel_type::response_type::response_state;
 
   struct tag_lookup_type {
+    uint32_t from{std::numeric_limits<uint32_t>::max()};
+    uint32_t to{std::numeric_limits<uint32_t>::max()};
+
     champsim::address address;
     champsim::address v_address;
     champsim::address data;
@@ -137,8 +148,6 @@ private:
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_miss(const tag_lookup_type& handle_pkt);
 
-  bool handle_write(const tag_lookup_type& handle_pkt);
-
   template <int level>
   void finish_packet(const response_type& packet);
   void finish_packet(const response_type& packet);
@@ -166,7 +175,7 @@ private:
   bool should_activate_prefetcher(const T& pkt) const;
 
   template <bool>
-  auto initiate_tag_check(champsim::channel* ul = nullptr, int debug = false, std::string name = "");
+  auto initiate_tag_check(champsim::channel* ul = nullptr);
 
   template <typename T>
   champsim::address module_address(const T& element) const
@@ -179,6 +188,7 @@ private:
   template <int level>
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
+  template <int level>
   std::pair<mshr_entry, response_type> mshr_and_forward_packet(const response_type& resp_pkt, const mshr_entry& mshr_entry);
 
   std::deque<tag_lookup_type> internal_PQ{};
@@ -213,6 +223,20 @@ public:
   std::deque<mshr_entry> MSHR;
   std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
+  static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_channel_map();
+  static std::unordered_map<std::deque<response_type>*, uint32_t>& get_channel_to_idx_map();
+
+  static void init_channel_map(uint32_t idx, channel_type* channel)
+  {
+    get_idx_to_channel_map().insert({idx, &channel->returned});
+    get_channel_to_idx_map().insert({&channel->returned, idx});
+  }
+  static uint32_t component_to_idx(uint32_t cpu, std::string name);
+  static std::string idx_to_component(uint32_t idx);
+  static uint32_t channel_to_idx(std::deque<response_type>* return_queue);
+  static std::deque<response_type>* idx_to_channel(uint32_t idx);
+
+  std::deque<response_type>* get_return_queue();
   long operate() final;
   long default_operate();
   long tlb_operate();
@@ -575,22 +599,18 @@ void CACHE::replacement_module_model<Rs...>::impl_replacement_final_stats()
 }
 
 template <bool UpdateRequest>
-auto CACHE::initiate_tag_check(champsim::channel* ul, int debug, std::string name)
+auto CACHE::initiate_tag_check(champsim::channel* ul)
 {
-  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul, debug, name](const auto& entry) {
+  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](const auto& entry) {
     CACHE::tag_lookup_type retval{entry};
     retval.event_cycle = time;
 
     if constexpr (UpdateRequest) {
       if (entry.response_requested) {
-        retval.to_return = {&ul->returned};
+        retval.to_return = entry.to_return;
       }
     } else {
       (void)ul; // supress warning about ul being unused
-    }
-
-    if (debug) {
-      LOG("Handle init_tag_check<", debug, ">:", name, retval.address, request_state_names.at(champsim::to_underlying(retval.reqs.front().type_)));
     }
 
     if constexpr (champsim::debug_print) {
@@ -628,6 +648,83 @@ inline champsim::address CACHE::module_address(const mshr_entry& element) const
 {
   auto address = virtual_prefetch ? element.first.v_address : element.first.address;
   return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
+}
+
+inline std::unordered_map<uint32_t, std::deque<CACHE::response_type>*>& CACHE::get_idx_to_channel_map()
+{
+  static std::unordered_map<uint32_t, std::deque<response_type>*> map;
+  return map;
+}
+
+inline std::unordered_map<std::deque<CACHE::response_type>*, uint32_t>& CACHE::get_channel_to_idx_map()
+{
+  static std::unordered_map<std::deque<CACHE::response_type>*, uint32_t> map;
+  return map;
+}
+
+inline uint32_t CACHE::component_to_idx(uint32_t cpu, std::string name)
+{
+  static std::unordered_map<std::string, uint32_t> component_map{{{"LLC", BaseComponent::LLC},
+                                                                  {"DIR", BaseComponent::DIR},
+                                                                  {"DRAM", BaseComponent::DRAM},
+                                                                  {"CPU_L1IBUS", BaseComponent::CPU_L1IBUS},
+                                                                  {"CPU_L1DBUS", BaseComponent::CPU_L1DBUS},
+                                                                  {"PTW", BaseComponent::PTW},
+                                                                  {"L1I", BaseComponent::L1I},
+                                                                  {"L1D", BaseComponent::L1D},
+                                                                  {"L2C", BaseComponent::L2C},
+                                                                  {"ITLB", BaseComponent::ITLB},
+                                                                  {"DTLB", BaseComponent::DTLB},
+                                                                  {"STLB", BaseComponent::STLB}}};
+  static constexpr uint32_t per_cpu_component = 9;
+  for (const auto& pr : component_map) {
+    if (name.find(pr.first) != std::string::npos) {
+      auto retval = pr.second;
+      if (!(pr.first == "LLC" || pr.first == "DIR" || pr.first == "DRAM")) {
+        retval += cpu * per_cpu_component;
+      }
+      return retval;
+    }
+  }
+  assert(false);
+  return std::numeric_limits<uint32_t>::max();
+}
+
+inline std::string CACHE::idx_to_component(uint32_t idx)
+{
+  static std::array<std::pair<std::string, uint32_t>, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type{{
+      {"LLC", BaseComponent::LLC},
+      {"DIR", BaseComponent::DIR},
+      {"DRAM", BaseComponent::DRAM},
+      {"CPU_L1IBUS", BaseComponent::CPU_L1IBUS},
+      {"CPU_L1DBUS", BaseComponent::CPU_L1DBUS},
+      {"PTW", BaseComponent::PTW},
+      {"L1I", BaseComponent::L1I},
+      {"L1D", BaseComponent::L1D},
+      {"L2C", BaseComponent::L2C},
+      {"ITLB", BaseComponent::ITLB},
+      {"DTLB", BaseComponent::DTLB},
+      {"STLB", BaseComponent::STLB},
+  }};
+  static constexpr uint32_t global_component = 3;
+  static constexpr uint32_t per_cpu_component = 9;
+  if (idx < global_component) {
+    return component_type.at(idx).first;
+  }
+  uint32_t cpu = (idx - global_component) / per_cpu_component;
+  uint32_t component = (idx - global_component) % per_cpu_component + global_component;
+  return "cpu" + std::to_string(cpu) + component_type.at(component).first;
+}
+
+inline uint32_t CACHE::channel_to_idx(std::deque<response_type>* return_queue)
+{
+  assert(get_channel_to_idx_map().find(return_queue) != get_channel_to_idx_map().end());
+  return get_channel_to_idx_map().at(return_queue);
+}
+inline std::deque<CACHE::response_type>* CACHE::idx_to_channel(uint32_t idx)
+{
+  assert(get_idx_to_channel_map().find(idx) != get_idx_to_channel_map().end()); // note: dram
+  return get_idx_to_channel_map().at(idx);
 }
 
 #ifdef SET_ASIDE_CHAMPSIM_MODULE

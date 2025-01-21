@@ -21,9 +21,11 @@
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 
+#include "cache.h"
 #include "champsim.h"
 #include "deadlock.h"
 #include "instruction.h"
+#include "logger.hpp"
 #include "ptw_builder.h" // for ptw_builder
 #include "util/bits.h"   // for bitmask, lg2, splice_bits
 #include "util/span.h"
@@ -46,14 +48,14 @@ PageTableWalker::PageTableWalker(champsim::ptw_builder b)
 }
 
 PageTableWalker::mshr_type::mshr_type(const request_type& req, std::size_t level)
-    : address(req.address), v_address(req.v_address), instr_depend_on_me(req.instr_depend_on_me), pf_metadata(req.pf_metadata), cpu(req.cpu),
+    : address(req.address), v_address(req.v_address), instr_depend_on_me(req.instr_depend_on_me), to_return({}), pf_metadata(req.pf_metadata), cpu(req.cpu),
       translation_level(level)
 {
   asid[0] = req.asid[0];
   asid[1] = req.asid[1];
 }
 
-auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type* ul) -> std::optional<mshr_type>
+auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type*) -> std::optional<mshr_type>
 {
   pscl_entry walk_init = {handle_pkt.v_address, CR3_addr, std::size(pscl)};
   std::vector<std::optional<pscl_entry>> pscl_hits;
@@ -69,7 +71,8 @@ auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type* 
   fwd_mshr.address = champsim::address{champsim::splice(champsim::page_number{walk_init.ptw_addr}, champsim::page_offset{walk_offset})};
   fwd_mshr.v_address = handle_pkt.address;
   if (handle_pkt.response_requested) {
-    fwd_mshr.to_return = {&ul->returned};
+    LOG(handle_pkt.address, handle_pkt.from);
+    fwd_mshr.to_return = handle_pkt.to_return;
   }
 
   if constexpr (champsim::debug_print) {
@@ -95,6 +98,7 @@ auto PageTableWalker::handle_fill(const mshr_type& fill_mshr) -> std::optional<m
   mshr_type fwd_mshr = fill_mshr;
   fwd_mshr.address = *fill_mshr.data;
   fwd_mshr.translation_level = fill_mshr.translation_level - 1;
+  fwd_mshr.to_return = fill_mshr.to_return;
 
   return step_translation(fwd_mshr);
 }
@@ -109,7 +113,10 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.asid[0] = source.asid[0];
   packet.asid[1] = source.asid[1];
   packet.is_translated = true;
-  packet.type_ = request_type::request_state::TRANSLATION;
+  packet.type_ = request_type::TRANSLATION;
+  packet.to_return = {&lower_level->returned};
+  packet.from = CACHE::component_to_idx(packet.cpu, "PTW");
+  packet.to = CACHE::component_to_idx(packet.cpu, "L1D");
 
   bool success = lower_level->add_rq(packet);
   if (success) {

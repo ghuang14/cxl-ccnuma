@@ -17,19 +17,22 @@
 #include "champsim.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 
+#include "cache.h"
 #include "environment.h"
 #include "ooo_cpu.h"
 #include "operable.h"
 #include "phase_info.h"
 #include "tracereader.h"
 
-constexpr int DEADLOCK_CYCLE{1000};
+constexpr int DEADLOCK_CYCLE{10000};
 
 const auto start_time = std::chrono::steady_clock::now();
 
@@ -185,6 +188,35 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
 {
   for (champsim::operable& op : env.operable_view()) {
     op.initialize();
+  }
+
+  auto ptws = env.ptw_view();
+  auto caches = env.cache_view();
+  auto cpus = env.cpu_view();
+  auto dram = env.dram_view();
+
+  auto numcores_len = std::to_string(cpus.size()).length();
+  for (auto& ptw : ptws) {
+    auto pos = ptw.get().NAME.find("cpu");
+    assert(pos != std::string::npos);
+    auto cpu_id = std::stoi(ptw.get().NAME.substr(pos + 3, numcores_len));
+    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "PTW"), ptw.get().get_lower_level());
+  }
+
+  for (auto& cache : caches) {
+    auto pos = cache.get().NAME.find("cpu");
+    if (pos != std::string::npos) {
+      auto cpu_id = std::stoi(cache.get().NAME.substr(pos + 3, numcores_len));
+      CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, cache.get().NAME), cache.get().lower_level);
+    } else { // DIR/LLC
+      CACHE::init_channel_map(CACHE::component_to_idx(0, cache.get().NAME), cache.get().lower_level);
+    }
+  }
+
+  for (auto& cpu : cpus) {
+    auto cpu_id = cpu.get().cpu;
+    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_L1IBUS"), cpu.get().get_l1i_lower_level());
+    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_L1DBUS"), cpu.get().get_l1d_lower_level());
   }
 
   champsim::chrono::clock global_clock;

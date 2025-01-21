@@ -252,6 +252,10 @@ public:
         btb_module_pimpl(std::make_unique<btb_module_model<Ts...>>(this))
   {
   }
+
+public:
+  champsim::channel* get_l1i_lower_level() { return L1I_bus.lower_level; }
+  champsim::channel* get_l1d_lower_level() { return L1D_bus.lower_level; }
 };
 
 template <typename... Bs>

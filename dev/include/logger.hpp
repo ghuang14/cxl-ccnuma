@@ -63,11 +63,11 @@ void LocalLogger::output(const std::thread::id& thread_id, const char* filename,
   int64_t id;
   id_stream >> id;
   std::stringstream stream;
-  auto time = std::chrono::steady_clock::time_point(std::chrono::steady_clock::now());
+  // auto time = std::chrono::steady_clock::time_point(std::chrono::steady_clock::now());
   // stream << "[" << std::localtime(&time)->tm_hour << ":"
   //        << std::localtime(&time)->tm_min << ":"
   //        << std::localtime(&time)->tm_sec << "] ";
-  stream << "[" << time.time_since_epoch().count() << ']';
+  // stream << "[" << time.time_since_epoch().count() << ']';
   LOG_PRINT_HEADER(stream, line, filename, function_name);
   LOG_INFO(stream, std::forward<Args>(args)...);
   char buffer[10001]{};
