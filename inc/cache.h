@@ -52,11 +52,11 @@
 #include "util/to_underlying.h" // for to_underlying
 #include "waitable.h"
 
-enum BaseComponent { LLC, DIR, DRAM, CPU_L1IBUS, CPU_L1DBUS, PTW, L1I, L1D, L2C, ITLB, DTLB, STLB, NUM_COMPONENTS };
+enum BaseComponent { LLC, DIR, DRAM, CPU_IBUS, CPU_DBUS, PTW, L1I, L1D, L2C, ITLB, DTLB, STLB, NUM_COMPONENTS };
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type_names{
-    "LLC"sv, "DIR"sv, "DRAM"sv, "CPU_L1IBUS"sv, "CPU_L1DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "L2C"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
+    "LLC"sv, "DIR"sv, "DRAM"sv, "CPU_IBUS"sv, "CPU_DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "L2C"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
 
 class CACHE : public champsim::operable
 {
@@ -127,6 +127,8 @@ public:
     int32_t replacement_idx{-1};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
+    mshr_type(const mshr_type& mshr) = default;
+    mshr_type& operator=(const mshr_type& mshr) = default;
 
     template <int level>
     static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
@@ -141,7 +143,7 @@ private:
   bool try_hit(const tag_lookup_type& handle_pkt);
 
   template <int level>
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
+  bool handle_fill(std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
   bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
 
   template <int level>
@@ -667,8 +669,8 @@ inline uint32_t CACHE::component_to_idx(uint32_t cpu, std::string name)
   static std::unordered_map<std::string, uint32_t> component_map{{{"LLC", BaseComponent::LLC},
                                                                   {"DIR", BaseComponent::DIR},
                                                                   {"DRAM", BaseComponent::DRAM},
-                                                                  {"CPU_L1IBUS", BaseComponent::CPU_L1IBUS},
-                                                                  {"CPU_L1DBUS", BaseComponent::CPU_L1DBUS},
+                                                                  {"CPU_IBUS", BaseComponent::CPU_IBUS},
+                                                                  {"CPU_DBUS", BaseComponent::CPU_DBUS},
                                                                   {"PTW", BaseComponent::PTW},
                                                                   {"L1I", BaseComponent::L1I},
                                                                   {"L1D", BaseComponent::L1D},
@@ -696,8 +698,8 @@ inline std::string CACHE::idx_to_component(uint32_t idx)
       {"LLC", BaseComponent::LLC},
       {"DIR", BaseComponent::DIR},
       {"DRAM", BaseComponent::DRAM},
-      {"CPU_L1IBUS", BaseComponent::CPU_L1IBUS},
-      {"CPU_L1DBUS", BaseComponent::CPU_L1DBUS},
+      {"CPU_IBUS", BaseComponent::CPU_IBUS},
+      {"CPU_DBUS", BaseComponent::CPU_DBUS},
       {"PTW", BaseComponent::PTW},
       {"L1I", BaseComponent::L1I},
       {"L1D", BaseComponent::L1D},

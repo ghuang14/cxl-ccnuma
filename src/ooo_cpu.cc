@@ -273,7 +273,7 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
   fetch_packet.instr_id = begin->instr_id;
   fetch_packet.ip = begin->ip;
   fetch_packet.cpu = cpu;
-  fetch_packet.from = CACHE::component_to_idx(cpu, "CPU_L1IBUS");
+  fetch_packet.from = CACHE::component_to_idx(cpu, "CPU_IBUS");
   fetch_packet.to = CACHE::component_to_idx(cpu, "L1I");
 
   std::transform(begin, end, std::back_inserter(fetch_packet.instr_depend_on_me), [](const auto& instr) { return instr.instr_id; });
@@ -612,7 +612,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   data_packet.instr_id = sq_entry.instr_id;
   data_packet.ip = sq_entry.ip;
   data_packet.cpu = cpu;
-  data_packet.from = CACHE::component_to_idx(cpu, "CPU_L1DBUS");
+  data_packet.from = CACHE::component_to_idx(cpu, "CPU_DBUS");
   data_packet.to = CACHE::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {
@@ -629,7 +629,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   data_packet.instr_id = lq_entry.instr_id;
   data_packet.ip = lq_entry.ip;
   data_packet.cpu = cpu;
-  data_packet.from = CACHE::component_to_idx(cpu, "CPU_L1DBUS");
+  data_packet.from = CACHE::component_to_idx(cpu, "CPU_DBUS");
   data_packet.to = CACHE::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {

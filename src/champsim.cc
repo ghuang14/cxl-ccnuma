@@ -215,8 +215,8 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
 
   for (auto& cpu : cpus) {
     auto cpu_id = cpu.get().cpu;
-    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_L1IBUS"), cpu.get().get_l1i_lower_level());
-    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_L1DBUS"), cpu.get().get_l1d_lower_level());
+    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_IBUS"), cpu.get().get_l1i_lower_level());
+    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_DBUS"), cpu.get().get_l1d_lower_level());
   }
 
   champsim::chrono::clock global_clock;

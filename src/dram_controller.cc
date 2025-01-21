@@ -17,6 +17,7 @@
 #include "dram_controller.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cfenv>
 #include <cmath>
 #include <fmt/core.h>
@@ -161,6 +162,7 @@ long DRAM_CHANNEL::finish_dbus_request()
     } else {
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
+    assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
     response.from = active_request->pkt->value().to;
     for (auto* ret : active_request->pkt->value().to_return) {
       response.to = CACHE::channel_to_idx(ret);

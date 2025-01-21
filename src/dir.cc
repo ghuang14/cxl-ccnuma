@@ -58,6 +58,34 @@ CACHE::mshr_entry CACHE::mshr_type::merge<4>(mshr_entry predecessor, mshr_entry 
 }
 
 template <>
+std::pair<CACHE::mshr_entry, CACHE::response_type> CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, const mshr_entry& mshr_)
+{
+  auto ret_pkt = resp_pkt;
+  ret_pkt.from = component_to_idx(0, NAME);
+  ret_pkt.to = component_to_idx(0, "LLC");
+
+  auto mshr = mshr_;
+  switch (resp_pkt.type_) {
+  case response_state::MEMORY_DATA: {
+    ret_pkt.type_ = response_state::MEMORY_DATA;
+    ret_pkt.data = mshr.first.data_promise->data;
+    mshr.first.resps.push_back(ret_pkt);
+    mshr.first.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+    mshr.second.state_ = STATE::M;
+    break;
+  }
+  case response_state::EXCLUSIVE_UNBLOCK: {
+    mshr.first.data_promise.ready_at(current_time);
+    mshr.second.state_ = STATE::MT;
+    break;
+  }
+  default:
+    LOG("Warn: unexpected response type:", response_state_names.at(champsim::to_underlying(resp_pkt.type_)));
+  }
+  return {mshr, ret_pkt};
+}
+
+template <>
 std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type& handle_pkt, STATE state)
 {
   mshr_entry to_allocate{{handle_pkt, current_time}, state};
@@ -65,7 +93,7 @@ std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet
 
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
-  fwd_pkt.from = component_to_idx(cpu, NAME);
+  fwd_pkt.from = component_to_idx(0, NAME);
   fwd_pkt.to = component_to_idx(0, "DRAM");
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
@@ -87,7 +115,6 @@ std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet
     switch (handle_pkt.reqs.front().type_) {
     case request_state::GETS: {
       fwd_pkt.type_ = request_state::MEMORY_READ;
-      fwd_pkt.to_return = handle_pkt.to_return;
       to_allocate.second.state_ = STATE::IM;
       break;
     }
@@ -131,76 +158,15 @@ inline void CACHE::finish_packet<4>(const response_type& packet)
     assert(0);
   }
 
-  LOG("Handle Finish packet:", packet.address, cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)),
+  auto [new_mshr, to_send] = mshr_and_forward_packet<4>(packet, *mshr);
+  LOG("Handle Finish packet:", packet.address, idx_to_component(packet.from), idx_to_component(packet.to),
+      cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)), cache_block_state_names.at(champsim::to_underlying(new_mshr.second.state_)),
       response_state_names.at(champsim::to_underlying(packet.type_)));
-
-  // MSHR holds the most updated information about this request
-  switch (packet.type_) {
-  case response_state::Data_Exclusive: {
-    if (mshr->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr->first.data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
-      mshr->second.state_ = champsim::cache_block_state::E;
-    } else if (mshr->second.state_ == champsim::cache_block_state::IM || mshr->second.state_ == champsim::cache_block_state::SM) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr->first.data_promise =
-          champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)}; // Todo(gh14): check latency
-      mshr->second.state_ = champsim::cache_block_state::E;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS PF_Inst_IS
-      LOG("Warn: unexpected transition:", mshr->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::Data: {
-    if (mshr->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr->first.data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
-      mshr->second.state_ = champsim::cache_block_state::S;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS PF_Inst_IS
-      LOG("Warn: unexpected transition:", mshr->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::Data_Stale: {
-    if (mshr->second.state_ == champsim::cache_block_state::IS) {
-      assert(packet.pf_metadata == 0);
-      mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
-      mshr->first.data_promise =
-          champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)}; // Todo(gh14): check latency
-      mshr->second.state_ = champsim::cache_block_state::I;
-    } else {
-      // Todo(gh14): Inst_IS PF_IS
-      LOG("Warn: unexpected transition:", mshr->second.state_, packet.type_);
-    }
-    break;
-  }
-  case response_state::None: {
-    LOG("Warn: unexpected response state type:", response_state_names.at(champsim::to_underlying(packet.type_)),
-        cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)));
-    break;
-  }
-  default: {
-    LOG("Warn: unexpected transition:", mshr->second.state_, packet.type_, "should recv from req channel.");
-  }
-  }
-
-  if constexpr (champsim::debug_print) {
-    fmt::print("[{}_MSHR] finish_packet instr_id: {} address: {} data: {} type: {} current: {}\n", this->NAME, mshr->first.instr_id, mshr->first.address,
-               mshr->first.data_promise->data, request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)),
-               current_time.time_since_epoch() / clock_period);
-  }
-
-  if (mshr->second.stable())
-    std::iter_swap(mshr, first_unreturned);
+  *mshr = new_mshr;
 }
 
 template <>
-inline bool CACHE::handle_fill<4>(const mshr_entry& fill_mshr)
+inline bool CACHE::handle_fill<4>(mshr_entry& fill_mshr)
 {
 
   cpu = fill_mshr.first.cpu;
@@ -210,9 +176,10 @@ inline bool CACHE::handle_fill<4>(const mshr_entry& fill_mshr)
   int way_idx = fill_mshr.first.replacement_idx == INT32_MAX ? 0 : fill_mshr.first.replacement_idx;
   auto [set_begin, set_end] = get_set_span(fill_mshr.first.address);
   auto way = std::next(set_begin, way_idx);
-  const bool proceed = (fill_mshr.first.replacement_idx == INT32_MAX) || ((fill_mshr.first.replacement_idx != INT32_MAX) && (!way->first.valid));
+  const bool skip_repl = (fill_mshr.first.replacement_idx == INT32_MAX);
+  const bool can_proceed = (fill_mshr.first.replacement_idx != INT32_MAX) && (way->first.pending_replacement);
   assert(way != set_end);
-  if (proceed) {
+  if ((skip_repl || can_proceed) && fill_mshr.second.stable()) {
     // repl req finished/bypass / no repl req sent
     champsim::address evicting_address = module_address(*way);
     auto metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.first.address), way_idx,
@@ -229,26 +196,30 @@ inline bool CACHE::handle_fill<4>(const mshr_entry& fill_mshr)
         cache_block_state_names.at(champsim::to_underlying(fill_mshr.second.state_)));
 
     *way = fill_block(fill_mshr, metadata_thru);
+    way->first.pending_replacement = false;
     // COLLECT STATS
     if (fill_mshr.first.reqs.front().type_ != request_state::PREFETCH)
       sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
     sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
-
-    auto pending_resp = std::cbegin(fill_mshr.first.resps);
-    for (auto* ret : fill_mshr.first.to_return) {
-      response_type response{fill_mshr.first.address, fill_mshr.first.v_address, fill_mshr.first.data_promise->data, metadata_thru,
-                             fill_mshr.first.instr_depend_on_me};
-      // Todo(gh14): should have predefined resp type
-      response.type_ = response_state::None;
-      response.from = pending_resp->from;
-      response.to = pending_resp->to;
-      pending_resp++;
-      LOG("Response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from);
-      ret->push_back(response);
-    }
   }
-  way->first.pending_replacement = !fill_mshr.second.stable();
-  return fill_mshr.second.stable();
+
+  auto metadata_thru = fill_mshr.first.data_promise->pf_metadata;
+  auto pending_resp = std::cbegin(fill_mshr.first.resps);
+  for (auto* ret : fill_mshr.first.to_return) {
+    response_type response{fill_mshr.first.address, fill_mshr.first.v_address, fill_mshr.first.data_promise->data, metadata_thru,
+                           fill_mshr.first.instr_depend_on_me};
+    // Todo(gh14): should have predefined resp type
+    response.type_ = pending_resp->type_;
+    response.from = pending_resp->from;
+    response.to = pending_resp->to;
+    pending_resp++;
+    LOG("Response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from);
+    ret->push_back(response);
+  }
+  fill_mshr.first.to_return.clear();
+  fill_mshr.first.resps.clear();
+
+  return (skip_repl || !way->first.pending_replacement) && fill_mshr.second.stable();
 }
 
 template <>
@@ -346,7 +317,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     //   assert(lfb_idx != std::cend(inflight_writes));
     //   // lfb_idx->first.data_promise.value();
     // }
-    LOG("Handle Miss: merge", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
+    LOG("Handle Miss: merge", handle_pkt.address, idx_to_component(handle_pkt.from), idx_to_component(handle_pkt.to),
+        cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
         cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)));
 
   } else {
@@ -354,8 +326,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
-    LOG("Handle Miss: add", handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(state_.state_)),
-        cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
+    LOG("Handle Miss: add", handle_pkt.address, idx_to_component(handle_pkt.from), idx_to_component(handle_pkt.to),
+        cache_block_state_names.at(champsim::to_underlying(state_.state_)), cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
         request_state_names.at(champsim::to_underlying(to_allocate.first.reqs.front().type_)), request_state_names.at(champsim::to_underlying(mshr_pkt.type_)));
 
     // find victim
@@ -470,7 +442,7 @@ long CACHE::directory_operate()
     auto fill_begin = std::begin(q.get());
     auto fill_end = std::end(q.get());
     auto pending_fill = std::stable_partition(fill_begin, fill_end, [time = current_time](const auto& x) { return x.first.data_promise.is_ready_at(time); });
-    auto complete_end = std::stable_partition(fill_begin, pending_fill, [this, &q](const auto& x) { return this->handle_fill<4>(x); });
+    auto complete_end = std::stable_partition(fill_begin, pending_fill, [this, &q](auto& x) { return this->handle_fill<4>(x); });
     fill_bw.consume(std::distance(fill_begin, complete_end));
     q.get().erase(fill_begin, complete_end);
   }
@@ -543,7 +515,22 @@ long CACHE::directory_operate()
   inflight_tag_check.erase(tag_check_ready_begin, finish_tag_check_end);
 
   impl_prefetcher_cycle_operate();
-
+  if ((current_time.time_since_epoch() / clock_period) % 10000 == 0) {
+    LOG("Cycle:", current_time.time_since_epoch() / clock_period, NAME, cpu, MSHR.size());
+    for (auto& mshr : MSHR) {
+      LOG("MSHR:", mshr.first.address, cache_block_state_names.at(champsim::to_underlying(mshr.second.state_)), mshr.first.replacement_idx,
+          mshr.first.reqs.size(), mshr.first.resps.size(), mshr.first.to_return.size(), mshr.first.data_promise.has_unknown_readiness());
+      for (auto& req : mshr.first.reqs) {
+        LOG(" REQ:", req.address, request_state_names.at(champsim::to_underlying(req.type_)), idx_to_component(req.from), idx_to_component(req.to));
+      }
+      for (auto& resp : mshr.first.resps) {
+        LOG(" RESP:", resp.address, response_state_names.at(champsim::to_underlying(resp.type_)), idx_to_component(resp.from), idx_to_component(resp.to));
+      }
+      for (auto& returned : mshr.first.to_return) {
+        LOG(" RETURNED:", idx_to_component(channel_to_idx(returned)));
+      }
+    }
+  }
   // LOG("DIR cache on core", cpu, "operating done.");
   return progress + fill_bw.amount_consumed() + initiate_tag_bw.amount_consumed() + tag_check_bw.amount_consumed();
 }
