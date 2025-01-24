@@ -96,6 +96,7 @@ class CACHE : public champsim::operable
     std::vector<uint64_t> instr_depend_on_me{};
     std::vector<std::deque<response_type>*> to_return{};
 
+    [[nodiscard]] request_type revert() const;
     explicit tag_lookup_type(request_type req) : tag_lookup_type(req, false, false) {}
     tag_lookup_type(const request_type& req, bool local_pref, bool skip);
   };
@@ -115,7 +116,7 @@ public:
     uint32_t cpu;
 
     std::vector<request_type> reqs{};
-    std::vector<response_type> resps{};
+    std::vector<std::pair<response_type, int /*resp & index in to_return*/>> resps{};
     bool prefetch_from_this;
 
     uint8_t asid[2] = {std::numeric_limits<uint8_t>::max(), std::numeric_limits<uint8_t>::max()};
@@ -195,6 +196,7 @@ private:
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
+  std::deque<tag_lookup_type> coherence_stash{};
   std::deque<tag_lookup_type> translation_stash{};
 
 public:

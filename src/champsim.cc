@@ -32,7 +32,7 @@
 #include "phase_info.h"
 #include "tracereader.h"
 
-constexpr int DEADLOCK_CYCLE{10000};
+constexpr int DEADLOCK_CYCLE{20000};
 
 const auto start_time = std::chrono::steady_clock::now();
 

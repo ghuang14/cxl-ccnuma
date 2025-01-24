@@ -38,6 +38,7 @@ class cache_block_state
 {
 public:
   [[nodiscard]] bool stable() const { return state_ < IS; }
+  [[nodiscard("condition not fully handled")]] bool stall() const { return state_ >= MCT_I; }
   enum state {
     I,
     S,

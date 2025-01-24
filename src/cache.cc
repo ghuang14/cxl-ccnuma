@@ -95,6 +95,29 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
   return *this;
 }
 
+CACHE::request_type CACHE::tag_lookup_type::revert() const
+{
+  request_type ret_req;
+  ret_req.from = from;
+  ret_req.to = to;
+  ret_req.forward_checked = false;
+  ret_req.is_translated = is_translated;
+  ret_req.response_requested = !to_return.empty();
+  ret_req.asid[0] = asid[0];
+  ret_req.asid[1] = asid[1];
+  ret_req.pf_metadata = pf_metadata;
+  ret_req.cpu = cpu;
+  ret_req.address = address;
+  ret_req.v_address = v_address;
+  ret_req.data = data;
+  ret_req.instr_id = instr_id;
+  ret_req.ip = ip;
+  ret_req.instr_depend_on_me = instr_depend_on_me;
+  ret_req.type_ = reqs.front().type_;
+  ret_req.to_return = to_return;
+  return ret_req;
+}
+
 CACHE::tag_lookup_type::tag_lookup_type(const request_type& req, bool local_pref, bool skip)
     : from(req.from), to(req.to), address(req.address), v_address(req.v_address), data(req.data), ip(req.ip), instr_id(req.instr_id),
       pf_metadata(req.pf_metadata), cpu(req.cpu), reqs({1, req}) /*debug*/, prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated),
@@ -107,7 +130,7 @@ CACHE::tag_lookup_type::tag_lookup_type(const request_type& req, bool local_pref
 
 CACHE::mshr_type::mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued)
     : address(req.address), v_address(req.v_address), ip(req.ip), instr_id(req.instr_id), cpu(req.cpu), reqs(req.reqs),
-      prefetch_from_this(req.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me), to_return({})
+      prefetch_from_this(req.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me), to_return(req.to_return)
 {
 }
 
@@ -645,6 +668,12 @@ void CACHE::finish_translation(const response_type& packet)
     [[maybe_unused]] auto old_address = entry.address;
     entry.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})}; // translated address
     entry.is_translated = true;                                                                          // This entry is now translated
+
+    for (auto& req : entry.reqs) {
+      req.is_translated = true;
+      assert(champsim::page_number{req.address} == p_page);
+      req.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})};
+    }
 
     if constexpr (champsim::debug_print) {
       fmt::print("[{}_TRANSLATE] finish_translation old: {} paddr: {} vaddr: {} type: {} cycle: {}\n", this->NAME, old_address, entry.address, entry.v_address,

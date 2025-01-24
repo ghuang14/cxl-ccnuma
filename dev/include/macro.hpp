@@ -39,8 +39,15 @@ public:
 };
 } // namespace SingletonV2
 
-#define LOG(...) \
-  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+// clang-format off
+#define LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
-#define LOG_CERR(...) \
-  SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+#define LOG_CERR(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+
+#define CHAMPSIM_ASSERT(expr, ...) do {                        \
+    if (!(expr)) {                                             \
+      LOG("assert " #expr " failed, err msg:", ##__VA_ARGS__); \
+      assert(false);                                           \
+    }                                                          \
+  } while (0)
+// clang-format on
