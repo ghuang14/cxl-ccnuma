@@ -18,11 +18,10 @@ from . import util
 
 def cache_core_defaults(cpu):
     ''' Generate the lower levels that a default core would expect for each of its caches '''
-    yield { 'name': cpu.get('L1I'), 'lower_level': cpu.get('L2C') }
-    yield { 'name': cpu.get('L1D'), 'lower_level': cpu.get('L2C') }
+    yield { 'name': cpu.get('L1I'), 'lower_level': 'LLC' }
+    yield { 'name': cpu.get('L1D'), 'lower_level': 'LLC' }
     yield { 'name': cpu.get('ITLB'), 'lower_level': cpu.get('STLB') }
     yield { 'name': cpu.get('DTLB'), 'lower_level': cpu.get('STLB') }
-    yield { 'name': cpu.get('L2C'), 'lower_level': 'LLC' }
     yield { 'name': 'LCC', 'lower_level': 'DIR' }
     yield { 'name': cpu.get('STLB'), 'lower_level': cpu.get('PTW') }
 
@@ -40,7 +39,6 @@ def list_defaults_for_core(cpu, caches):
     l1i_members = (
         { '_first_level': True, '_is_instruction_cache': True,
          '_defaults': 'champsim::defaults::default_l1i', '_queue_factor': 32 },
-        { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
 
@@ -48,7 +46,6 @@ def list_defaults_for_core(cpu, caches):
 
     l1d_members = (
         { '_first_level': True, '_defaults': 'champsim::defaults::default_l1d', '_queue_factor': 32 },
-        { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
     )

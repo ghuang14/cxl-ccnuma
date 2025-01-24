@@ -20,5 +20,5 @@ elif [ $full_build -eq 2 ]; then
     make clean
 fi
 
-./config.sh champsim_config.json
+./config.sh wol2_champsim_config.json
 make all -j$(nproc) &> output.log
