@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <numeric>
+#include <optional>
 #include <fmt/core.h>
 
 #include "bandwidth.h"
@@ -87,7 +88,25 @@ std::pair<CACHE::mshr_entry, CACHE::response_type> CACHE::mshr_and_forward_packe
 }
 
 template <>
-std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type& handle_pkt, STATE state)
+bool CACHE::should_stall<4>(const CACHE::tag_lookup_type& handle_pkt, CACHE::STATE state) const
+{
+  auto req_state = handle_pkt.reqs.front().type_;
+  switch (state.state_) {
+  case STATE::IM:
+  case STATE::MI: {
+    if (req_state == request_state::GETS || req_state == request_state::GETX) {
+      return true;
+    }
+    break;
+  }
+  default:
+    return false;
+  }
+  return false;
+}
+
+template <>
+std::pair<CACHE::mshr_entry, std::optional<CACHE::request_type>> CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type& handle_pkt, STATE state)
 {
   mshr_entry to_allocate{{handle_pkt, current_time}, state};
   to_allocate.first.to_return = handle_pkt.to_return;
@@ -111,6 +130,13 @@ std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet
   fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
 
+  if (should_stall<4>(handle_pkt, to_allocate.second)) {
+    LOG("Add pending req", handle_pkt.address, request_state_names.at(champsim::to_underlying(handle_pkt.reqs.front().type_)),
+        idx_to_component(handle_pkt.from), idx_to_component(handle_pkt.to), handle_pkt.reqs.front().response_requested,
+        cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
+    return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
+  }
+
   switch (state.state_) {
   case STATE::I: {
     switch (handle_pkt.reqs.front().type_) {
@@ -124,7 +150,7 @@ std::pair<CACHE::mshr_entry, CACHE::request_type> CACHE::mshr_and_forward_packet
     }
     break;
   }
-  case STATE::IM: {
+  case STATE::M: {
     switch (handle_pkt.reqs.back().type_) {
     case request_state::GETS: {
       LOG("Warn: should stall here:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
@@ -341,7 +367,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
 
     LOG("Handle Miss: add", handle_pkt.address, idx_to_component(handle_pkt.from), idx_to_component(handle_pkt.to),
         cache_block_state_names.at(champsim::to_underlying(state_.state_)), cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-        request_state_names.at(champsim::to_underlying(to_allocate.first.reqs.front().type_)), request_state_names.at(champsim::to_underlying(mshr_pkt.type_)));
+        request_state_names.at(champsim::to_underlying(to_allocate.first.reqs.front().type_)),
+        request_state_names.at(champsim::to_underlying(mshr_pkt.value().type_)));
 
     // find victim
     auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -360,9 +387,10 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     const bool should_send_wb = (way != set_end && way->first.valid && way->first.dirty);
     const bool can_send_wb = (lower_level->wq_occupancy() < lower_level->wq_size());
     const bool send_to_pq = (!prefetch_as_load && handle_pkt.reqs.front().type_ == request_state::PREFETCH);
-    const bool send_to_wq = (mshr_pkt.type_ == request_state::RFO || mshr_pkt.type_ == request_state::PUTX || mshr_pkt.type_ == request_state::WRITE);
-    const bool send_to_rq = (mshr_pkt.type_ == request_state::GETS || mshr_pkt.type_ == request_state::GETX || mshr_pkt.type_ == request_state::LOAD
-                             || mshr_pkt.type_ == request_state::MEMORY_READ);
+    const bool send_to_wq =
+        (mshr_pkt.value().type_ == request_state::RFO || mshr_pkt.value().type_ == request_state::PUTX || mshr_pkt.value().type_ == request_state::WRITE);
+    const bool send_to_rq = (mshr_pkt.value().type_ == request_state::GETS || mshr_pkt.value().type_ == request_state::GETX
+                             || mshr_pkt.value().type_ == request_state::LOAD || mshr_pkt.value().type_ == request_state::MEMORY_READ);
     const bool send_to_coh = (!send_to_pq && !send_to_wq && !send_to_rq);
     bool can_proceed = (need_rp && should_send_wb && can_send_wb) || (need_rp && !should_send_wb) || (!need_rp);
     can_proceed = can_proceed
@@ -405,13 +433,13 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     // }
     sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.reqs.front().type_), handle_pkt.cpu});
 
-    bool success = send_to_pq
-                       ? lower_level->add_pq(mshr_pkt)
-                       : (send_to_rq ? lower_level->add_rq(mshr_pkt) : (send_to_wq ? lower_level->add_wq(mshr_pkt) : lower_level->add_coh_req(mshr_pkt)));
+    bool success = send_to_pq ? lower_level->add_pq(mshr_pkt.value())
+                              : (send_to_rq ? lower_level->add_rq(mshr_pkt.value())
+                                            : (send_to_wq ? lower_level->add_wq(mshr_pkt.value()) : lower_level->add_coh_req(mshr_pkt.value())));
     assert(success);
 
     // Allocate an MSHR
-    if (mshr_pkt.response_requested) {
+    if (mshr_pkt.value().response_requested) {
       MSHR.emplace_back(std::move(to_allocate));
     }
   }
@@ -519,7 +547,7 @@ long CACHE::directory_operate()
   };
 
   auto prev_pending_hit =
-      std::stable_partition(std::begin(coherence_stash), std::end(coherence_stash), [this](const auto& pkt) { return this->try_hit<1>(pkt); });
+      std::stable_partition(std::begin(coherence_stash), std::end(coherence_stash), [this](const auto& pkt) { return this->try_hit<4>(pkt); });
   auto prev_handled_hit = std::stable_partition(prev_pending_hit, std::end(coherence_stash), do_handle_miss);
   coherence_stash.erase(std::begin(coherence_stash), prev_handled_hit);
 
@@ -546,7 +574,7 @@ long CACHE::directory_operate()
             idx_to_component(resp.first.to));
       }
       for (auto& returned : mshr.first.to_return) {
-        LOG(" RETURNED:", idx_to_component(channel_to_idx(returned)));
+        LOG(" RETURNED:", idx_to_component(return_to_idx(returned)));
       }
     }
   }

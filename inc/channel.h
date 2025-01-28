@@ -90,7 +90,8 @@ class channel
       Fwd_GETS,
       Fwd_GET_INSTR,
       // internal generated request
-      L0_replacement,
+      L1_replacement,
+      L2_replacement,
       // L0->L1
       PutX,
       // from MESI_Three_Level-msg
@@ -125,6 +126,7 @@ class channel
   struct response {
     uint32_t from{std::numeric_limits<uint32_t>::max()};
     uint32_t to{std::numeric_limits<uint32_t>::max()};
+    int32_t ack{0};
 
     champsim::address address{};
     champsim::address v_address{};
@@ -212,12 +214,12 @@ public:
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::request_type::request_state::NUM_TYPES)> request_state_names{
-    "None"sv,           "LOAD"sv,       "RFO"sv,       "PREFETCH"sv,   "WRITE"sv,    "TRANSLATION"sv, "Data_Exclusive"sv,
-    "Data"sv,           "Data_Stale"sv, "InvOwn"sv,    "InvElse"sv,    "Fwd_GETX"sv, "Fwd_GETS"sv,    "Fwd_GET_INSTR"sv,
-    "L0_replacement"sv, "PutX"sv,       "GETX"sv,      "UPGRADE"sv,    "GETS"sv,     "GET_INSTR"sv,   "INV_OWN"sv,
-    "INV_ELSE"sv,       "PUTX"sv,       "PUTX_COPY"sv, "WB_ACK"sv,     "INV_DATA"sv, "INV_ACK"sv,     "DATA"sv,
-    "DATA_EXCLUSIVE"sv, "ACK"sv,        "NAK"sv,       "STALE_DATA"sv, "INV"sv,      "MEMORY_READ"sv, "MEMORY_WB"sv};
-
+    "None"sv,           "LOAD"sv,           "RFO"sv,    "PREFETCH"sv,  "WRITE"sv,      "TRANSLATION"sv, "Data_Exclusive"sv,
+    "Data"sv,           "Data_Stale"sv,     "InvOwn"sv, "InvElse"sv,   "Fwd_GETX"sv,   "Fwd_GETS"sv,    "Fwd_GET_INSTR"sv,
+    "L1_replacement"sv, "L2_replacement"sv, "PutX"sv,   "GETX"sv,      "UPGRADE"sv,    "GETS"sv,        "GET_INSTR"sv,
+    "INV_OWN"sv,        "INV_ELSE"sv,       "PUTX"sv,   "PUTX_COPY"sv, "WB_ACK"sv,     "INV_DATA"sv,    "INV_ACK"sv,
+    "DATA"sv,           "DATA_EXCLUSIVE"sv, "ACK"sv,    "NAK"sv,       "STALE_DATA"sv, "INV"sv,         "MEMORY_READ"sv,
+    "MEMORY_WB"sv};
 inline access_type translate_request_state(champsim::channel::request_type::request_state state) { return static_cast<access_type>(state - 1); }
 
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::response_type::response_state::NUM_TYPES)> response_state_names{

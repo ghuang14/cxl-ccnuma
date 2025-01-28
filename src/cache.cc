@@ -585,6 +585,13 @@ std::optional<CACHE::set_type::const_iterator> CACHE::get_way(champsim::address 
   auto way = std::find_if(begin, end, matches_address(address));
   return way == end ? std::optional<set_type::const_iterator>() : way;
 }
+
+std::optional<CACHE::set_type::iterator> CACHE::get_way(champsim::address address)
+{
+  auto [begin, end] = get_set_span(address);
+  auto way = std::find_if(begin, end, matches_address(address));
+  return way == end ? std::optional<set_type::iterator>() : way;
+}
 // LCOV_EXCL_STOP
 
 long CACHE::invalidate_entry(champsim::address inval_addr)
@@ -671,7 +678,7 @@ void CACHE::finish_translation(const response_type& packet)
 
     for (auto& req : entry.reqs) {
       req.is_translated = true;
-      assert(champsim::page_number{req.address} == p_page);
+      assert(champsim::page_number{req.address} == champsim::page_number{entry.v_address});
       req.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})};
     }
 

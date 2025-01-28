@@ -17,6 +17,8 @@
 #ifndef BLOCK_H
 #define BLOCK_H
 
+#include <unordered_set>
+
 #include "champsim.h"
 
 namespace champsim
@@ -26,6 +28,8 @@ struct cache_block {
   bool prefetch = false;
   bool dirty = false;
   bool pending_replacement = false;
+  std::unordered_set<uint32_t> sharers;
+  uint32_t owner = std::numeric_limits<uint32_t>::max();
 
   champsim::address address{};
   champsim::address v_address{};

@@ -165,7 +165,7 @@ long DRAM_CHANNEL::finish_dbus_request()
     assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
     response.from = active_request->pkt->value().to;
     for (auto* ret : active_request->pkt->value().to_return) {
-      response.to = CACHE::channel_to_idx(ret);
+      response.to = CACHE::return_to_idx(ret);
       ret->push_back(response);
     }
 
@@ -476,7 +476,7 @@ void DRAM_CHANNEL::check_read_collision()
         response.type_ = response_type::MEMORY_DATA;
         response.from = rq_it->value().to;
         for (auto* ret : rq_it->value().to_return) {
-          response.to = CACHE::channel_to_idx(ret);
+          response.to = CACHE::return_to_idx(ret);
           ret->push_back(response);
         }
 

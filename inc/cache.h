@@ -19,7 +19,9 @@
 
 #include <bitset>
 #include <cassert>
+#include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <sys/types.h>
 #ifdef CHAMPSIM_MODULE
 #define SET_ASIDE_CHAMPSIM_MODULE
@@ -117,6 +119,10 @@ public:
 
     std::vector<request_type> reqs{};
     std::vector<std::pair<response_type, int /*resp & index in to_return*/>> resps{};
+    std::unordered_set<uint32_t> tofill_sharers{};
+    uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
+    int32_t pending_ack = 0;
+
     bool prefetch_from_this;
 
     uint8_t asid[2] = {std::numeric_limits<uint8_t>::max(), std::numeric_limits<uint8_t>::max()};
@@ -189,10 +195,14 @@ private:
 
   auto matches_address(champsim::address address) const;
   template <int level>
-  std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
+  std::pair<mshr_entry, std::optional<request_type>> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
   template <int level>
   std::pair<mshr_entry, response_type> mshr_and_forward_packet(const response_type& resp_pkt, const mshr_entry& mshr_entry);
+  template <int level>
+  bool should_stall(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
+  template <int level>
+  bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
@@ -227,18 +237,24 @@ public:
   std::deque<mshr_entry> MSHR;
   std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
-  static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_channel_map();
-  static std::unordered_map<std::deque<response_type>*, uint32_t>& get_channel_to_idx_map();
+  static std::unordered_map<uint32_t, channel_type*>& get_idx_to_channel_map();
+  static std::unordered_map<channel_type*, uint32_t>& get_channel_to_idx_map();
+  static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_return_map();
+  static std::unordered_map<std::deque<response_type>*, uint32_t>& get_return_to_idx_map();
 
   static void init_channel_map(uint32_t idx, channel_type* channel)
   {
-    get_idx_to_channel_map().insert({idx, &channel->returned});
-    get_channel_to_idx_map().insert({&channel->returned, idx});
+    get_idx_to_channel_map().insert({idx, channel});
+    get_channel_to_idx_map().insert({channel, idx});
+    get_return_to_idx_map().insert({&channel->returned, idx});
+    get_idx_to_return_map().insert({idx, &channel->returned});
   }
   static uint32_t component_to_idx(uint32_t cpu, std::string name);
   static std::string idx_to_component(uint32_t idx);
-  static uint32_t channel_to_idx(std::deque<response_type>* return_queue);
-  static std::deque<response_type>* idx_to_channel(uint32_t idx);
+  static uint32_t return_to_idx(std::deque<response_type>* return_queue);
+  static uint32_t channel_to_idx(channel_type* channel);
+  static std::deque<response_type>* idx_to_return(uint32_t idx);
+  static channel_type* idx_to_channel(uint32_t idx);
 
   std::deque<response_type>* get_return_queue();
   long operate() final;
@@ -280,6 +296,7 @@ public:
   [[deprecated("Use get_set_index() instead.")]] [[nodiscard]] uint64_t get_set(uint64_t address) const;
   [[deprecated("This function should not be used to access the blocks directly.")]] [[nodiscard]] uint64_t get_way(uint64_t address, uint64_t set) const;
   [[nodiscard]] std::optional<set_type::const_iterator> get_way(champsim::address address) const;
+  [[nodiscard]] std::optional<set_type::iterator> get_way(champsim::address address);
 
   long invalidate_entry(champsim::address inval_addr);
   bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata);
@@ -654,15 +671,27 @@ inline champsim::address CACHE::module_address(const mshr_entry& element) const
   return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
 }
 
-inline std::unordered_map<uint32_t, std::deque<CACHE::response_type>*>& CACHE::get_idx_to_channel_map()
+inline std::unordered_map<uint32_t, champsim::channel*>& CACHE::get_idx_to_channel_map()
+{
+  static std::unordered_map<uint32_t, channel_type*> map;
+  return map;
+}
+
+inline std::unordered_map<champsim::channel*, uint32_t>& CACHE::get_channel_to_idx_map()
+{
+  static std::unordered_map<channel_type*, uint32_t> map;
+  return map;
+}
+
+inline std::unordered_map<uint32_t, std::deque<CACHE::response_type>*>& CACHE::get_idx_to_return_map()
 {
   static std::unordered_map<uint32_t, std::deque<response_type>*> map;
   return map;
 }
 
-inline std::unordered_map<std::deque<CACHE::response_type>*, uint32_t>& CACHE::get_channel_to_idx_map()
+inline std::unordered_map<std::deque<CACHE::response_type>*, uint32_t>& CACHE::get_return_to_idx_map()
 {
-  static std::unordered_map<std::deque<CACHE::response_type>*, uint32_t> map;
+  static std::unordered_map<std::deque<response_type>*, uint32_t> map;
   return map;
 }
 
@@ -720,12 +749,25 @@ inline std::string CACHE::idx_to_component(uint32_t idx)
   return "cpu" + std::to_string(cpu) + component_type.at(component).first;
 }
 
-inline uint32_t CACHE::channel_to_idx(std::deque<response_type>* return_queue)
+inline uint32_t CACHE::return_to_idx(std::deque<response_type>* return_queue)
 {
-  assert(get_channel_to_idx_map().find(return_queue) != get_channel_to_idx_map().end());
-  return get_channel_to_idx_map().at(return_queue);
+  assert(get_return_to_idx_map().find(return_queue) != get_return_to_idx_map().end());
+  return get_return_to_idx_map().at(return_queue);
 }
-inline std::deque<CACHE::response_type>* CACHE::idx_to_channel(uint32_t idx)
+
+inline uint32_t CACHE::channel_to_idx(champsim::channel* channel)
+{
+  assert(get_channel_to_idx_map().find(channel) != get_channel_to_idx_map().end());
+  return get_channel_to_idx_map().at(channel);
+}
+
+inline std::deque<CACHE::response_type>* CACHE::idx_to_return(uint32_t idx)
+{
+  assert(get_idx_to_return_map().find(idx) != get_idx_to_return_map().end());
+  return get_idx_to_return_map().at(idx);
+}
+
+inline champsim::channel* CACHE::idx_to_channel(uint32_t idx)
 {
   assert(get_idx_to_channel_map().find(idx) != get_idx_to_channel_map().end()); // note: dram
   return get_idx_to_channel_map().at(idx);
