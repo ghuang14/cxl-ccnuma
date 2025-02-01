@@ -85,7 +85,7 @@ class CACHE : public champsim::operable
     uint32_t pf_metadata;
     uint32_t cpu;
 
-    std::vector<request_type> reqs{};
+    request_type req;
     bool prefetch_from_this;
     bool skip_fill;
     bool is_translated;
@@ -98,9 +98,8 @@ class CACHE : public champsim::operable
     std::vector<uint64_t> instr_depend_on_me{};
     std::vector<std::deque<response_type>*> to_return{};
 
-    [[nodiscard]] request_type revert() const;
-    explicit tag_lookup_type(request_type req) : tag_lookup_type(req, false, false) {}
-    tag_lookup_type(const request_type& req, bool local_pref, bool skip);
+    explicit tag_lookup_type(request_type _req) : tag_lookup_type(_req, false, false) {}
+    tag_lookup_type(const request_type& _req, bool local_pref, bool skip);
   };
 
 public:
@@ -118,10 +117,6 @@ public:
     uint32_t cpu;
 
     std::vector<request_type> reqs{};
-    std::vector<std::pair<response_type, int /*resp & index in to_return*/>> resps{};
-    std::unordered_set<uint32_t> tofill_sharers{};
-    uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
-    int32_t pending_ack = 0;
 
     bool prefetch_from_this;
 
@@ -130,7 +125,10 @@ public:
     champsim::chrono::clock::time_point time_enqueued;
 
     std::vector<uint64_t> instr_depend_on_me{};
-    std::vector<std::deque<response_type>*> to_return{};
+
+    std::unordered_set<uint32_t> tofill_sharers{};
+    uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
+    int32_t pending_ack = 0;
     int32_t replacement_idx{-1};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
@@ -144,14 +142,23 @@ public:
                                                                    std::pair<mshr_type, champsim::cache_block_state> successor);
   };
 
+public:
+  using BLOCK = champsim::cache_block;
+  using STATE = champsim::cache_block_state;
+  using cache_line = std::pair<BLOCK, STATE>;
+  using mshr_entry = std::pair<mshr_type, STATE>;
+
 private:
   template <int level>
   bool try_hit(const tag_lookup_type& handle_pkt);
   bool try_hit(const tag_lookup_type& handle_pkt);
 
+  static bool need_fill(const mshr_entry& mshr);
+  template <bool fill>
+  bool try_retire(mshr_entry& mshr);
   template <int level>
-  bool handle_fill(std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
-  bool handle_fill(const std::pair<mshr_type, champsim::cache_block_state>& fill_mshr);
+  bool handle_fill(mshr_entry& fill_mshr);
+  bool handle_fill(const mshr_entry& fill_mshr);
 
   template <int level>
   bool handle_miss(const tag_lookup_type& handle_pkt);
@@ -164,12 +171,6 @@ private:
   void finish_translation(const response_type& packet);
 
   void issue_translation(tag_lookup_type& q_entry) const;
-
-public:
-  using BLOCK = champsim::cache_block;
-  using STATE = champsim::cache_block_state;
-  using cache_line = std::pair<BLOCK, STATE>;
-  using mshr_entry = std::pair<mshr_type, STATE>;
 
 private:
   static BLOCK fill_block(mshr_type mshr, uint32_t metadata);
@@ -195,12 +196,11 @@ private:
 
   auto matches_address(champsim::address address) const;
   template <int level>
-  std::pair<mshr_entry, std::optional<request_type>> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
+  std::pair<mshr_entry, std::vector<request_type>> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
   template <int level>
-  std::pair<mshr_entry, response_type> mshr_and_forward_packet(const response_type& resp_pkt, const mshr_entry& mshr_entry);
-  template <int level>
-  bool should_stall(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
+  void mshr_and_forward_packet(const response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr);
+  bool should_stall(const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state) const;
   template <int level>
   bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
 
@@ -636,7 +636,7 @@ auto CACHE::initiate_tag_check(champsim::channel* ul)
 
     if constexpr (champsim::debug_print) {
       fmt::print("[TAG] initiate_tag_check instr_id: {} address: {} v_address: {} type: {} response_requested: {}\n", retval.instr_id, retval.address,
-                 retval.v_address, request_state_names.at(champsim::to_underlying(retval.reqs.front().type_)), !std::empty(retval.to_return));
+                 retval.v_address, request_state_names.at(champsim::to_underlying(retval.req.type_)), !std::empty(retval.to_return));
     }
 
     return retval;
@@ -653,8 +653,7 @@ inline auto CACHE::matches_address(champsim::address addr) const
 template <typename T>
 bool CACHE::should_activate_prefetcher(const T& pkt) const
 {
-  return !pkt.prefetch_from_this
-         && std::count(std::begin(pref_activate_mask), std::end(pref_activate_mask), translate_request_state(pkt.reqs.front().type_)) > 0;
+  return !pkt.prefetch_from_this && std::count(std::begin(pref_activate_mask), std::end(pref_activate_mask), translate_request_state(pkt.req.type_)) > 0;
 }
 
 template <>
