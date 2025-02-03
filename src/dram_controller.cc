@@ -162,8 +162,8 @@ long DRAM_CHANNEL::finish_dbus_request()
     } else {
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
-    assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
-    response.from = active_request->pkt->value().to;
+    // assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
+    response.from = CACHE::component_to_idx(0, "DRAM");
     for (auto* ret : active_request->pkt->value().to_return) {
       response.to = CACHE::return_to_idx(ret);
       ret->push_back(response);
@@ -474,7 +474,7 @@ void DRAM_CHANNEL::check_read_collision()
                                rq_it->value().instr_depend_on_me};
         assert(rq_it->value().type_ == request_type::MEM_READ);
         response.type_ = response_type::MEMORY_DATA;
-        response.from = rq_it->value().to;
+        response.from = CACHE::component_to_idx(0, "DRAM");
         for (auto* ret : rq_it->value().to_return) {
           response.to = CACHE::return_to_idx(ret);
           ret->push_back(response);
@@ -533,7 +533,7 @@ void MEMORY_CONTROLLER::initiate_requests()
 }
 
 DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::request_type& req)
-    : from(req.from), to(req.to), pf_metadata(req.pf_metadata), address(req.address), v_address(req.address), data(req.data),
+    : from(req.from), to(req.to), pf_metadata(req.pf_metadata), address(req.address), v_address(req.v_address), data(req.data),
       instr_depend_on_me(req.instr_depend_on_me), to_return({}),
       type_((req.type_ == champsim::channel::request_type::MEMORY_READ || req.type_ == champsim::channel::request_type::TRANSLATION
              || req.type_ == champsim::channel::request_type::LOAD || req.type_ == champsim::channel::request_type::PREFETCH

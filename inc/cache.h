@@ -99,7 +99,7 @@ class CACHE : public champsim::operable
     std::vector<std::deque<response_type>*> to_return{};
 
     explicit tag_lookup_type(request_type _req) : tag_lookup_type(_req, false, false) {}
-    tag_lookup_type(const request_type& _req, bool local_pref, bool skip);
+    tag_lookup_type(const request_type& req_, bool local_pref, bool skip);
   };
 
 public:

@@ -71,7 +71,7 @@ auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type*)
   fwd_mshr.address = champsim::address{champsim::splice(champsim::page_number{walk_init.ptw_addr}, champsim::page_offset{walk_offset})};
   fwd_mshr.v_address = handle_pkt.address;
   if (handle_pkt.response_requested) {
-    LOG(handle_pkt.address, handle_pkt.from);
+    LOG(handle_pkt.address, CACHE::idx_to_component(handle_pkt.from));
     fwd_mshr.to_return = handle_pkt.to_return;
   }
 

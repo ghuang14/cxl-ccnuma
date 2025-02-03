@@ -95,16 +95,16 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
   return *this;
 }
 
-CACHE::tag_lookup_type::tag_lookup_type(const request_type& req, bool local_pref, bool skip)
-    : from(req.from), to(req.to), address(req.address), v_address(req.v_address), data(req.data), ip(req.ip), instr_id(req.instr_id),
-      pf_metadata(req.pf_metadata), cpu(req.cpu), req(req), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated),
-      instr_depend_on_me(req.instr_depend_on_me), to_return({})
+CACHE::tag_lookup_type::tag_lookup_type(const request_type& req_, bool local_pref, bool skip)
+    : from(req_.from), to(req_.to), address(req_.address), v_address(req_.v_address), data(req_.data), ip(req_.ip), instr_id(req_.instr_id),
+      pf_metadata(req_.pf_metadata), cpu(req_.cpu), req(req_), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req_.is_translated),
+      instr_depend_on_me(req_.instr_depend_on_me), to_return({})
 {
 }
 
-CACHE::mshr_type::mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued)
-    : address(req.address), v_address(req.v_address), ip(req.ip), instr_id(req.instr_id), cpu(req.cpu), reqs({1, req.req}),
-      prefetch_from_this(req.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me)
+CACHE::mshr_type::mshr_type(const tag_lookup_type& req_, champsim::chrono::clock::time_point _time_enqueued)
+    : address(req_.address), v_address(req_.v_address), ip(req_.ip), instr_id(req_.instr_id), cpu(req_.cpu), reqs({1, req_.req}),
+      prefetch_from_this(req_.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req_.instr_depend_on_me)
 {
 }
 
@@ -180,12 +180,13 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
     assert(fill_mshr.first.reqs.front().type_ == request_state::LOAD || fill_mshr.first.reqs.front().type_ == request_state::WRITE
            || fill_mshr.first.reqs.front().type_ == request_state::TRANSLATION || fill_mshr.first.reqs.front().type_ == request_state::RFO
            || fill_mshr.first.reqs.front().type_ == request_state::PREFETCH);
-    int32_t way_idx = fill_mshr.first.replacement_idx;
+    int32_t vic_way_idx = fill_mshr.first.replacement_idx;
     auto [set_begin, set_end] = get_set_span(fill_mshr.first.address);
-    auto way = std::next(set_begin, way_idx);
-    assert(way != set_end && way->first.pending_replacement != 0);
-    auto repl_mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(way->first.address));
-    if (repl_mshr != std::end(MSHR)) {
+    auto vic_way = std::next(set_begin, vic_way_idx);
+    assert(vic_way != set_end);
+    CHAMPSIM_ASSERT(vic_way->first.pending_replacement != 0 && vic_way->first.pending_replacement != 3, "Error: victim cache line in unexpected stage",
+                    vic_way->first.pending_replacement);
+    if (vic_way->first.pending_replacement != 4) {
       // replacement still on-going
       return false;
     }
@@ -193,14 +194,14 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
     if (fill_mshr.first.reqs.front().finalized) {
       // on-going req is finalized
       uint32_t metadata_thru = 0;
-      champsim::address evicting_address = module_address(*way);
-      metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.first.address), way_idx,
+      champsim::address evicting_address = module_address(*vic_way);
+      metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.first.address), vic_way_idx,
                                                  (fill_mshr.first.reqs.front().type_ == request_state::PREFETCH), evicting_address,
                                                  fill_mshr.first.data_promise->pf_metadata);
-      impl_replacement_cache_fill(fill_mshr.first.cpu, get_set_index(fill_mshr.first.address), way_idx, module_address(fill_mshr), fill_mshr.first.ip,
+      impl_replacement_cache_fill(fill_mshr.first.cpu, get_set_index(fill_mshr.first.address), vic_way_idx, module_address(fill_mshr), fill_mshr.first.ip,
                                   evicting_address, translate_request_state(fill_mshr.first.reqs.front().type_));
 
-      if (way->first.valid && way->first.prefetch) {
+      if (vic_way->first.valid && vic_way->first.prefetch) {
         ++sim_stats.pf_useless;
       }
 
@@ -208,20 +209,32 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
         ++sim_stats.pf_fill;
       }
 
-      *way = fill_block(fill_mshr, metadata_thru);
+      *vic_way = fill_block(fill_mshr, metadata_thru);
 
       if (fill_mshr.first.reqs.front().type_ != request_state::PREFETCH) {
         sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
       }
       sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
-      assert(fill_mshr.first.reqs.front().to_return.empty() && fill_mshr.first.reqs.front().pending_resps.empty());
+      assert(fill_mshr.first.reqs.front().pending_resps.empty());
+      // recycle all other pending reqs
+      for (auto req = std::next(std::begin(fill_mshr.first.reqs)); req != fill_mshr.first.reqs.end(); req++) {
+        CACHE::tag_lookup_type retval{*req};
+        retval.event_cycle = current_time;
+        retval.to_return = req->to_return;
+        coherence_stash.emplace_back(std::move(retval));
+      }
       return true;
     }
     return false;
   }
   // Non-coherent cache only has non-fill needed REPLACEMENT, LOAD/STORE hit didn't count
   assert(fill_mshr.first.reqs.front().type_ == request_state::Replacement);
-  return false;
+  if (fill_mshr.first.reqs.front().finalized) {
+    auto way = get_way(fill_mshr.first.address);
+    assert(way.has_value());
+    way.value()->first.pending_replacement = 4;
+  }
+  return fill_mshr.first.reqs.front().finalized;
 }
 
 // Non-coherent cache request type: LOAD/STORE/REPLACEMENT => None/REPLACEMENT
@@ -308,7 +321,7 @@ auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::p
   fwd_pkt.ip = handle_pkt.ip;
 
   fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
-  fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
+  fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill) && fwd_pkt.type_ != request_state::WRITE;
 
   return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
 }
@@ -360,22 +373,12 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       auto way = get_way(handle_pkt.address);
       assert(way.value()->first.pending_replacement == 1);
       if (way.value()->first.dirty) {
-        request_type writeback_packet;
-
-        writeback_packet.cpu = handle_pkt.cpu;
-        writeback_packet.address = way.value()->first.address;
-        writeback_packet.data = way.value()->first.data;
-        writeback_packet.instr_id = handle_pkt.instr_id;
-        writeback_packet.ip = champsim::address{};
-        writeback_packet.type_ = request_state::WRITE;
-        writeback_packet.pf_metadata = way.value()->first.pf_metadata;
-        writeback_packet.response_requested = false;
-        auto success = lower_level->add_wq(writeback_packet);
+        auto success = lower_level->add_wq(mshr_pkt);
         assert(success);
         way.value()->first.dirty = false;
-        to_allocate.first.reqs.front().finalized = true;
       }
-      way.value()->first.pending_replacement = 2;
+      to_allocate.first.reqs.front().finalized = true;
+      way.value()->first.pending_replacement = 3;
     } else {
       // see if we can proceed before actually deciding victim and sending packets
       const bool send_to_pq = (!prefetch_as_load && handle_pkt.req.type_ == request_state::PREFETCH);
@@ -387,35 +390,43 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       // find victim
       auto [set_begin, set_end] = get_set_span(handle_pkt.address);
       auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return (!x.first.valid && !x.first.pending_replacement); });
-      if (vic_way == set_end) {
+      while (vic_way == set_end || vic_way->first.pending_replacement != 0) {
         vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
                                                         handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
+        const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
+        // update replacement stat to prevent it choose this cache line again
+        impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
+                                      translate_request_state(handle_pkt.req.type_), true);
       }
       assert(set_begin <= vic_way && vic_way <= set_end);
       assert(vic_way != set_end /* || handle_pkt.req.type_ != request_state::WRITE*/);
       assert(vic_way->first.pending_replacement == 0);
       const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
       to_allocate.first.replacement_idx = static_cast<int32_t>(vic_way_idx);
-      vic_way->first.pending_replacement = 1;
-      // update replacement stat to prevent it choose this cache line again
-      impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
-                                    translate_request_state(handle_pkt.req.type_), true);
+      if (!vic_way->first.valid || !vic_way->first.dirty) {
+        // no need to write back
+        vic_way->first.pending_replacement = 4;
+      } else {
+        vic_way->first.pending_replacement = 1;
+      }
 
-      request_type replacement_packet;
+      if (vic_way->first.pending_replacement == 1) {
+        request_type replacement_packet;
 
-      replacement_packet.cpu = handle_pkt.cpu;
-      replacement_packet.address = vic_way->first.address;
-      replacement_packet.data = vic_way->first.data;
-      replacement_packet.instr_id = handle_pkt.instr_id;
-      replacement_packet.ip = champsim::address{};
-      replacement_packet.type_ = request_state::Replacement;
-      replacement_packet.pf_metadata = vic_way->first.pf_metadata;
-      replacement_packet.response_requested = false;
+        replacement_packet.cpu = handle_pkt.cpu;
+        replacement_packet.address = vic_way->first.address;
+        replacement_packet.data = vic_way->first.data;
+        replacement_packet.instr_id = handle_pkt.instr_id;
+        replacement_packet.ip = champsim::address{};
+        replacement_packet.type_ = request_state::Replacement;
+        replacement_packet.pf_metadata = vic_way->first.pf_metadata;
+        replacement_packet.response_requested = false;
 
-      bool success = lower_level->add_coh_req(mshr_pkt);
-      assert(success);
+        bool success = lower_level->add_coh_req(replacement_packet);
+        assert(success);
+      }
 
-      success = send_to_pq ? lower_level->add_pq(mshr_pkt) : lower_level->add_rq(mshr_pkt);
+      bool success = send_to_pq ? lower_level->add_pq(mshr_pkt) : lower_level->add_rq(mshr_pkt);
       assert(success);
     }
     MSHR.emplace_back(std::move(to_allocate));
@@ -653,7 +664,6 @@ void CACHE::finish_packet(const response_type& packet)
 {
   // check MSHR information
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
-  auto first_unreturned = std::find_if(MSHR.begin(), MSHR.end(), [](auto x) { return x.first.data_promise.has_unknown_readiness(); });
 
   // sanity check
   if (mshr == MSHR.end()) {
@@ -665,7 +675,7 @@ void CACHE::finish_packet(const response_type& packet)
   mshr_type::returned_value finished_value{packet.data, packet.pf_metadata};
   mshr->first.data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
   if (mshr->first.reqs.front().response_requested) {
-    response_type response{packet.address, packet.v_address, packet.data, packet.pf_metadata, mshr->first.instr_depend_on_me};
+    response_type response{packet.address, mshr->first.v_address, packet.data, packet.pf_metadata, mshr->first.instr_depend_on_me};
     for (auto* ret : mshr->first.reqs.front().to_return) {
       response.from = component_to_idx(cpu, NAME);
       response.type_ = response_state::None;
@@ -678,10 +688,6 @@ void CACHE::finish_packet(const response_type& packet)
                mshr->first.data_promise->data, request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)),
                current_time.time_since_epoch() / clock_period);
   }
-
-  // Order this entry after previously-returned entries, but before non-returned
-  // entries
-  std::iter_swap(mshr, first_unreturned);
 }
 
 void CACHE::finish_translation(const response_type& packet)
@@ -992,6 +998,7 @@ void CACHE::print_deadlock()
 
 long CACHE::operate()
 {
+  return default_operate();
   if (NAME.find("TLB") != std::string::npos) {
     return tlb_operate();
   }
