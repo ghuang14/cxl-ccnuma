@@ -44,10 +44,14 @@ public:
   [[nodiscard]] bool stable() const { return state_ < P; }
   [[nodiscard("condition not fully handled")]] bool stall() const { return state_ >= P; }
   enum state {
+    // mesi_two_level L1 cache
     I,
     S,
     E,
     M,
+    // add mesi_two_level L2 cache
+    MT,
+    SS,
     // pending
     P,
     // debug
@@ -58,7 +62,7 @@ public:
 } // namespace champsim
 
 using namespace std::literals::string_view_literals;
-inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::cache_block_state::NUM_TYPES)> cache_block_state_names{"I"sv, "S"sv, "E"sv,
-                                                                                                                                        "M"sv, "P"sv};
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::cache_block_state::NUM_TYPES)> cache_block_state_names{
+    "I"sv, "S"sv, "E"sv, "M"sv, "MT"sv, "SS"sv, "P"sv};
 
 #endif

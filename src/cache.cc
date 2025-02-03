@@ -146,6 +146,8 @@ auto CACHE::fill_block(mshr_entry mshr, uint32_t metadata) -> cache_line
   to_fill.first.v_address = mshr.first.v_address;
   to_fill.first.data = mshr.first.data_promise->data;
   to_fill.first.pf_metadata = metadata;
+  to_fill.first.sharers = mshr.first.tofill_sharers;
+  to_fill.first.owner = mshr.first.tofill_owner;
   to_fill.second = mshr.second;
 
   return to_fill;
@@ -161,14 +163,45 @@ auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
   to_fill.v_address = mshr.v_address;
   to_fill.data = mshr.data_promise->data;
   to_fill.pf_metadata = metadata;
+  to_fill.sharers = mshr.tofill_sharers;
+  to_fill.owner = mshr.tofill_owner;
 
   return to_fill;
 }
 
 bool CACHE::need_fill(const mshr_entry& mshr) { return mshr.first.replacement_idx != -1; }
+
 bool CACHE::should_stall(const tag_lookup_type& handle_pkt, STATE /*state*/) const
 {
   return std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address)) != std::end(MSHR);
+}
+
+std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<request_type>& reqs, bool prefetch)
+{
+  auto [pq_count, wq_count, rq_count] = std::tuple{0, 0, 0};
+  auto ret = std::pair{true, std::vector<int>{}};
+  for (const auto& req : reqs) {
+    const auto send_to_pq = prefetch;
+    const auto send_to_wq = (req.type_ == request_state::WRITE || req.type_ == request_state::PUTX);
+    const auto send_to_rq = (req.type_ == request_state::GETS || req.type_ == request_state::GETX || req.type_ == request_state::LOAD
+                             || req.type_ == request_state::TRANSLATION || req.type_ == request_state::MEMORY_READ || req.type_ == request_state::UPGRADE
+                             || req.type_ == request_state::Fwd_GETS || req.type_ == request_state::Fwd_GETX);
+    const auto send_to_coh = (req.type_ == request_state::INV || req.type_ == request_state::Replacement);
+    auto* channel = idx_to_channel(req.from);
+    send_to_pq ? (pq_count++) : (send_to_rq ? (rq_count++) : (send_to_wq ? (wq_count++) : static_cast<int>(true)));
+    ret.first = ret.first && (send_to_pq || send_to_rq || send_to_wq || send_to_coh)
+                && ((send_to_pq ? (channel->pq_occupancy() + pq_count <= channel->pq_size())
+                                : (send_to_rq ? (channel->rq_occupancy() + rq_count <= channel->rq_size())
+                                              : (send_to_wq ? (channel->wq_occupancy() + wq_count <= channel->wq_size()) : true))));
+    if (!ret.first) {
+      LOG("Stall", req.address, idx_to_component(req.from), idx_to_component(req.to), request_state_names.at(champsim::to_underlying(req.type_)),
+          channel->pq_occupancy(), channel->rq_occupancy(), channel->wq_occupancy());
+      ret.second.clear();
+      break;
+    }
+    ret.second.push_back(send_to_pq ? 0 : (send_to_rq ? 1 : (send_to_wq ? 2 : (send_to_coh ? 3 : -1))));
+  }
+  return ret;
 }
 
 bool CACHE::handle_fill(const mshr_entry& fill_mshr)
@@ -216,6 +249,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
       }
       sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
       assert(fill_mshr.first.reqs.front().pending_resps.empty());
+
       // recycle all other pending reqs
       for (auto req = std::next(std::begin(fill_mshr.first.reqs)); req != fill_mshr.first.reqs.end(); req++) {
         CACHE::tag_lookup_type retval{*req};
@@ -998,7 +1032,6 @@ void CACHE::print_deadlock()
 
 long CACHE::operate()
 {
-  return default_operate();
   if (NAME.find("TLB") != std::string::npos) {
     return tlb_operate();
   }

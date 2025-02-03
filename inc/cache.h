@@ -201,6 +201,7 @@ private:
   template <int level>
   void mshr_and_forward_packet(const response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr);
   bool should_stall(const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state) const;
+  std::pair<bool, std::vector<int>> dispatch_request(const std::vector<request_type>& reqs, bool prefetch = false);
   template <int level>
   bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
 

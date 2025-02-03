@@ -7,7 +7,7 @@ if [ $# -eq 1 ]; then
     full_instructions=$1
 fi
 
-simulation_instructions=100000
+simulation_instructions=1000000
 warmup=0
 cores=4
 trace_file="threads_trace"
