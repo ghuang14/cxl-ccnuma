@@ -23,6 +23,7 @@
 #include <fmt/core.h>
 
 #include "cache.h"
+#include "champsim.h"
 #include "channel.h"
 #include "deadlock.h"
 #include "instruction.h"
@@ -31,11 +32,20 @@
 #include "util/span.h"
 #include "util/units.h"
 
-MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::chrono::picoseconds dbus_period, champsim::chrono::picoseconds mc_period, std::size_t t_rp, std::size_t t_rcd,
-                                     std::size_t t_cas, std::size_t t_ras, champsim::chrono::microseconds refresh_period, std::vector<channel_type*>&& ul,
-                                     std::size_t rq_size, std::size_t wq_size, std::size_t chans, champsim::data::bytes chan_width, std::size_t rows,
-                                     std::size_t columns, std::size_t ranks, std::size_t bankgroups, std::size_t banks, std::size_t refreshes_per_period)
-    : champsim::operable(mc_period), queues(std::move(ul)), channel_width(chan_width),
+MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::dram_builder builder)
+    : MEMORY_CONTROLLER(builder.m_name, builder.m_dbus_period, builder.m_mc_period, builder.m_t_rp, builder.m_t_rcd, builder.m_t_cas, builder.m_t_ras,
+                        builder.m_refresh_period, std::move(builder.m_ul), builder.m_rq_size, builder.m_wq_size, builder.m_chans, builder.m_channel_width,
+                        builder.m_rows, builder.m_columns, builder.m_ranks, builder.m_bankgroups, builder.m_banks, builder.m_refreshes_per_period)
+{
+  LOG("build:", NAME);
+}
+
+MEMORY_CONTROLLER::MEMORY_CONTROLLER(std::string name, champsim::chrono::picoseconds dbus_period, champsim::chrono::picoseconds mc_period, std::size_t t_rp,
+                                     std::size_t t_rcd, std::size_t t_cas, std::size_t t_ras, champsim::chrono::microseconds refresh_period,
+                                     std::vector<channel_type*>&& ul, std::size_t rq_size, std::size_t wq_size, std::size_t chans,
+                                     champsim::data::bytes chan_width, std::size_t rows, std::size_t columns, std::size_t ranks, std::size_t bankgroups,
+                                     std::size_t banks, std::size_t refreshes_per_period)
+    : champsim::operable(mc_period), NAME(name), queues(std::move(ul)), channel_width(chan_width),
       address_mapping(chan_width, BLOCK_SIZE / chan_width.count(), chans, bankgroups, banks, columns, ranks, rows), data_bus_period(dbus_period)
 {
   for (std::size_t i{0}; i < chans; ++i) {
@@ -67,6 +77,7 @@ DRAM_ADDRESS_MAPPING::DRAM_ADDRESS_MAPPING(champsim::data::bytes channel_width_,
                                            std::size_t banks_, std::size_t columns_, std::size_t ranks_, std::size_t rows_)
     : address_slicer(make_slicer(channel_width_, pref_size_, channels_, bankgroups_, banks_, columns_, ranks_, rows_)), prefetch_size(pref_size_)
 {
+  LOG("Init:", rows_, columns_, banks_, bankgroups_, ranks_, channels_, channel_width_.count(), prefetch_size);
   // assert prefetch size is not zero
   assert(prefetch_size != 0);
   // assert prefetch size is multiple of block size
@@ -78,7 +89,7 @@ DRAM_ADDRESS_MAPPING::DRAM_ADDRESS_MAPPING(champsim::data::bytes channel_width_,
   assert(banks() >= 1 && banks() == banks_);
   assert(bankgroups() >= 1 && bankgroups() == bankgroups_);
   assert(ranks() >= 1 && ranks() == ranks_);
-  assert(channels() >= 1 && channels() == channels_);
+  CHAMPSIM_ASSERT(channels() >= 1 && channels() == channels_, "channels:", channels(), "expected:", channels_);
 }
 
 auto DRAM_ADDRESS_MAPPING::make_slicer(champsim::data::bytes channel_width, std::size_t pref_size, std::size_t channels, std::size_t bankgroups,
@@ -163,9 +174,11 @@ long DRAM_CHANNEL::finish_dbus_request()
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
     // assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
-    response.from = CACHE::component_to_idx(0, "DRAM");
+    response.from = CACHE::component_to_idx(node, "DRAM");
     for (auto* ret : active_request->pkt->value().to_return) {
       response.to = CACHE::return_to_idx(ret);
+      LOG("response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
+          CACHE::idx_to_component(response.from), CACHE::idx_to_component(response.to));
       ret->push_back(response);
     }
 
@@ -385,6 +398,7 @@ long DRAM_CHANNEL::service_packet(DRAM_CHANNEL::queue_type::iterator pkt)
 
 void MEMORY_CONTROLLER::initialize()
 {
+  LOG("Memory controller", node, "initialized with ", channels.size(), " channels");
   using namespace champsim::data::data_literals;
   using namespace std::literals::chrono_literals;
   auto sz = this->size();
@@ -474,7 +488,7 @@ void DRAM_CHANNEL::check_read_collision()
                                rq_it->value().instr_depend_on_me};
         assert(rq_it->value().type_ == request_type::MEM_READ);
         response.type_ = response_type::MEMORY_DATA;
-        response.from = CACHE::component_to_idx(0, "DRAM");
+        response.from = CACHE::component_to_idx(node, "DRAM");
         for (auto* ret : rq_it->value().to_return) {
           response.to = CACHE::return_to_idx(ret);
           ret->push_back(response);
@@ -520,7 +534,7 @@ void MEMORY_CONTROLLER::initiate_requests()
   for (auto* ul : queues) {
     for (auto q : {std::ref(ul->RQ), std::ref(ul->PQ)}) {
       auto [begin, end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), [ul, this](const auto& pkt) {
-        LOG("DRAM", pkt.address, request_state_names.at(champsim::to_underlying(pkt.type_)));
+        LOG("DRAM", NAME, pkt.address, request_state_names.at(champsim::to_underlying(pkt.type_)));
         return this->add_rq(pkt, ul);
       });
       q.get().erase(begin, end);
@@ -545,8 +559,13 @@ DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::reque
   asid[1] = req.asid[1];
 }
 
-bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel*)
+bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel* /*unused*/)
 {
+  node = packet.cpu / 2;
+  for (auto& channel : channels) {
+    channel.node = node;
+  }
+
   auto& channel = channels[address_mapping.get_channel(packet.address)];
 
   if (auto rq_it = std::find_if_not(std::begin(channel.RQ), std::end(channel.RQ), [this](const auto& pkt) { return pkt.has_value(); });
@@ -566,6 +585,11 @@ bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel*)
 
 bool MEMORY_CONTROLLER::add_wq(const request_type& packet)
 {
+  node = packet.cpu / 2;
+  for (auto& channel : channels) {
+    channel.node = node;
+  }
+
   auto& channel = channels[address_mapping.get_channel(packet.address)];
 
   // search for the empty index

@@ -216,6 +216,7 @@ public:
   channel_type* lower_translate;           // note: TLB
 
   uint32_t cpu = 0;
+  uint32_t node = 0;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
   uint32_t STORE_BUFFER_SIZE = 12; // note: skylake LFB size
@@ -250,7 +251,7 @@ public:
     get_return_to_idx_map().insert({&channel->returned, idx});
     get_idx_to_return_map().insert({idx, &channel->returned});
   }
-  static uint32_t component_to_idx(uint32_t cpu, std::string name);
+  static uint32_t component_to_idx(uint32_t id, std::string name);
   static std::string idx_to_component(uint32_t idx);
   static uint32_t return_to_idx(std::deque<response_type>* return_queue);
   static uint32_t channel_to_idx(channel_type* channel);
@@ -308,6 +309,7 @@ public:
   prefetch_line(uint64_t ip, uint64_t base_addr, uint64_t pf_addr, bool fill_this_level, uint32_t prefetch_metadata);
 
   void print_deadlock() final;
+  std::string name() const final { return NAME; }
 
 #include "module_decl.inc"
 
@@ -695,7 +697,7 @@ inline std::unordered_map<std::deque<CACHE::response_type>*, uint32_t>& CACHE::g
   return map;
 }
 
-inline uint32_t CACHE::component_to_idx(uint32_t cpu, std::string name)
+inline uint32_t CACHE::component_to_idx(uint32_t id, std::string name)
 {
   static std::unordered_map<std::string, uint32_t> component_map{{{"LLC", BaseComponent::LLC},
                                                                   {"DIR", BaseComponent::DIR},
@@ -709,13 +711,10 @@ inline uint32_t CACHE::component_to_idx(uint32_t cpu, std::string name)
                                                                   {"ITLB", BaseComponent::ITLB},
                                                                   {"DTLB", BaseComponent::DTLB},
                                                                   {"STLB", BaseComponent::STLB}}};
-  static constexpr uint32_t per_cpu_component = 9;
   for (const auto& pr : component_map) {
     if (name.find(pr.first) != std::string::npos) {
       auto retval = pr.second;
-      if (!(pr.first == "LLC" || pr.first == "DIR" || pr.first == "DRAM")) {
-        retval += cpu * per_cpu_component;
-      }
+      retval += id * static_cast<uint32_t>(component_map.size());
       return retval;
     }
   }
@@ -739,14 +738,10 @@ inline std::string CACHE::idx_to_component(uint32_t idx)
       {"DTLB", BaseComponent::DTLB},
       {"STLB", BaseComponent::STLB},
   }};
-  static constexpr uint32_t global_component = 3;
-  static constexpr uint32_t per_cpu_component = 9;
-  if (idx < global_component) {
-    return component_type.at(idx).first;
-  }
-  uint32_t cpu = (idx - global_component) / per_cpu_component;
-  uint32_t component = (idx - global_component) % per_cpu_component + global_component;
-  return "cpu" + std::to_string(cpu) + component_type.at(component).first;
+  static constexpr uint32_t per_node_component = 3;
+  uint32_t id = idx / static_cast<uint32_t>(component_type.size());
+  uint32_t component = idx % static_cast<uint32_t>(component_type.size());
+  return ((component < per_node_component) ? "node" : "cpu") + std::to_string(id) + component_type.at(component).first;
 }
 
 inline uint32_t CACHE::return_to_idx(std::deque<response_type>* return_queue)
@@ -763,13 +758,13 @@ inline uint32_t CACHE::channel_to_idx(champsim::channel* channel)
 
 inline std::deque<CACHE::response_type>* CACHE::idx_to_return(uint32_t idx)
 {
-  assert(get_idx_to_return_map().find(idx) != get_idx_to_return_map().end());
+  CHAMPSIM_ASSERT(get_idx_to_return_map().find(idx) != get_idx_to_return_map().end(), idx, idx_to_component(idx));
   return get_idx_to_return_map().at(idx);
 }
 
 inline champsim::channel* CACHE::idx_to_channel(uint32_t idx)
 {
-  assert(get_idx_to_channel_map().find(idx) != get_idx_to_channel_map().end()); // note: dram
+  CHAMPSIM_ASSERT(get_idx_to_channel_map().find(idx) != get_idx_to_channel_map().end(), idx, idx_to_component(idx));
   return get_idx_to_channel_map().at(idx);
 }
 

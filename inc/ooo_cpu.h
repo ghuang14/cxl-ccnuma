@@ -184,6 +184,7 @@ public:
   [[nodiscard]] auto sim_cycle() const { return (current_time.time_since_epoch() / clock_period) - sim_stats.begin_cycles; }
 
   void print_deadlock() final;
+  std::string name() const final { return "CPU" + std::to_string(cpu); }
 
 #include "module_decl.inc"
 

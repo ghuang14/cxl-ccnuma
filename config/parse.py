@@ -233,11 +233,17 @@ class NormalizedConfiguration:
 
     def __init__(self, config_file, verbose=False):
         ''' Normalize a JSON configuration in preparation for parsing '''
+        cores = config_file.get('ooo_cpu', [{}])
         # Copy or trim cores as necessary to fill out the specified number of cores
         self.cores = duplicate_to_length(config_file.get('ooo_cpu', [{}]), config_file.get('num_cores', 1))
+        self.nodes = [{'name': f'node{i}'} for i in range(config_file.get('num_nodes', 1))]
 
-        # Default core elements
-        core_from_config = util.subdict(config_file,
+        core_default = config_file.get('ooo_cpu', [{}])[-1]
+        dib_default = config_file.get('DIB', {})
+        # merge core defaults with the dib defaults
+        core_default = util.chain(core_default, {'DIB': dib_default})
+        core_from_config = util.subdict(
+            core_default,
             (
                 'frequency', 'ifetch_buffer_size', 'decode_buffer_size', 'dispatch_buffer_size', 'register_file_size', 'rob_size', 'lq_size',
                 'sq_size', 'fetch_width', 'decode_width', 'dispatch_width', 'execute_width', 'lq_width', 'sq_width',
@@ -250,24 +256,31 @@ class NormalizedConfiguration:
         if verbose:
             print('P: core count', len(self.cores))
 
+        # per core structure
         pinned_cache_names = ('L1I', 'L1D', 'ITLB', 'DTLB', 'STLB')
         self.caches = util.combine_named(
             config_file.get('caches', []),
             (extract_element(name, core, config_file) for core, name in itertools.product(self.cores, pinned_cache_names))
         )
 
-        # Read LLC from the configuration file
-        if 'LLC' in config_file:
-            # print('LLC', config_file['LLC'])
-            self.caches.update(LLC={'name': 'LLC', **config_file['LLC']})
+        # per node structure
+        llcs=(util.combine_named(
+            (extract_element('LLC', node, config_file) for node in self.nodes)
+        ))
+        self.caches.update(llcs)
 
-        if 'DIR' in config_file:
-            # print('DIR', config_file['DIR'])
-            self.caches.update(DIR={'name': 'DIR', **config_file['DIR']})
+        dirs=(util.combine_named(
+            (extract_element('DIR', node, config_file) for node in self.nodes)
+        ))
+        self.caches.update(dirs)
 
         if verbose:
             print('P: caches', list(self.caches.keys()))
 
+        self.pmem = util.combine_named(
+            (extract_element('dram', node, config_file) for node in self.nodes)
+        )
+        
         self.ptws = util.combine_named(
             config_file.get('ptws',[]),
             (extract_element('PTW', core, config_file) for core in self.cores)
@@ -286,16 +299,19 @@ class NormalizedConfiguration:
         ) for cpu in self.cores]
 
         # The name 'DRAM' is reserved for the physical memory
-        self.caches = {k:v for k,v in self.caches.items() if k != 'DRAM'}
+        self.caches = {k:v for k,v in self.caches.items() if k != 'dummy_DRAM'}
 
-        self.pmem = config_file.get('physical_memory', {})
+        # self.pmem = config_file.get('physical_memory', {})
         
-        #this allows frequency to be specified instead of data rate or vice-versa for DRAM
-        if('frequency' in self.pmem.keys()):
-            self.pmem['data_rate'] = self.pmem['frequency']
-            self.pmem['frequency'] = self.pmem['frequency']/2
-        elif('data_rate' in self.pmem.keys()):
-            self.pmem['frequency'] = self.pmem['data_rate']/2
+        for dram in self.pmem.values():
+            if(dram.get('frequency') != None):
+                dram['data_rate'] = dram['frequency']
+                dram['frequency'] = dram['frequency']/2
+            elif(dram.get('data_rate') != None):
+                dram['frequency'] = dram['data_rate']/2
+            else:
+                print("ERROR: DRAM frequency or data rate not specified")
+                exit
 
         if verbose:
             print('P: pmem', list(self.pmem.keys()))
@@ -328,6 +344,8 @@ class NormalizedConfiguration:
                 print('D: cache', cache['name'], list(cache.keys()))
             for ptw in self.ptws.values():
                 print('D: ptw', ptw['name'], list(ptw.keys()))
+            for dram in self.pmem.values():
+                print('D: dram', dram['name'], list(dram.keys()))
 
         def transform_for_keys(element, keys, transform_func):
             return { k:transform_func(v) for k,v in util.subdict(element, keys).items() }
@@ -341,13 +359,13 @@ class NormalizedConfiguration:
             }
         )
 
-        pmem = util.chain(self.pmem, {
-            'name': 'DRAM', 'data_rate': 3200, 'frequency': 1600, 'channels': 1, 'ranks': 1, 'bankgroups': 8, 'banks': 4, 'bank_rows': 65536, 'bank_columns': 1024,
-            'channel_width': 8, 'wq_size': 64, 'rq_size': 64, 'tRP': 24, 'tRCD': 24, 'tCAS': 24, 'tRAS' : 52,
-            'refresh_period': 32, 'refreshes_per_period': 8192
-        })
-        pmem = util.chain(pmem,(do_deprecation(pmem, pmem_deprecation_keys,pmem_deprecation_warnings)))
-        
+        # pmem = util.chain(self.pmem, {
+        #     'name': 'DRAM', 'data_rate': 3200, 'frequency': 1600, 'channels': 1, 'ranks': 1, 'bankgroups': 8, 'banks': 4, 'bank_rows': 65536, 'bank_columns': 1024,
+        #     'channel_width': 8, 'wq_size': 64, 'rq_size': 64, 'tRP': 24, 'tRCD': 24, 'tCAS': 24, 'tRAS' : 52,
+        #     'refresh_period': 32, 'refreshes_per_period': 8192
+        # })
+        # pmem = util.chain(pmem,(do_deprecation(pmem, pmem_deprecation_keys,pmem_deprecation_warnings)))
+
         #convert vmem boolean to string
         vmem = util.chain(
             transform_for_keys(self.vmem, ('pte_page_size',), int_or_prefixed_size),
@@ -358,19 +376,29 @@ class NormalizedConfiguration:
         # Give cores numeric indices and default cache names
         cores = [{'_index': i, **core_default_names(cpu)} for i,cpu in enumerate(self.cores)]
 
+        pmem = util.combine_named(self.pmem.values(), *map(defaults.dram_node_defaults, cores))
+
         path_root_names = tuple(tuple(cpu[name] for cpu in cores) for name in ('L1I', 'L1D', 'ITLB', 'DTLB'))
+        # add 'node0_LLC', 'node0_DIR', 'node1_LLC', 'node1_DIR', ...
+        per_node_names = tuple(tuple(node['name']+'_'+name for node in self.nodes) for name in ('LLC', 'DIR'))
+        path_root_names = path_root_names + per_node_names
+        # print("path_root_names", path_root_names)
+        
+        # Replace default lower levels with per node names
+        for cache in self.caches.values():
+            if cache['name'] in tuple(itertools.chain(*per_node_names)):
+                if cache['name'].endswith('LLC'):
+                    cache['lower_level'] = cache['name'].replace('LLC', 'DIR')
+                elif cache['name'].endswith('DIR'):
+                    cache['lower_level'] = cache['name'].replace('DIR', 'dram')
 
         # Instantiate any missing default caches
-        caches = util.combine_named(self.caches.values(), ({ 'name': 'LLC' },), *map(defaults.cache_core_defaults, cores))
+        caches = util.combine_named(self.caches.values(), *map(defaults.cache_core_defaults, cores))
         ptws = util.combine_named(self.ptws.values(), *map(defaults.ptw_core_defaults, cores))
 
-        # print("Caches_before_filter", caches)
-        # for k,cache in caches.items():
-        #     print(cache)
         # Remove caches that are inaccessible
         caches = filter_inaccessible(caches, itertools.chain(*path_root_names))
 
-        # print("Caches_after_filter", caches)
         # Follow paths and apply default sizings
         caches = util.combine_named(caches.values(), defaults.list_defaults(cores, caches))
 
@@ -383,8 +411,17 @@ class NormalizedConfiguration:
                 **module_parse(mod_name, prefetcher_context)
             }
 
-        tlb_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*path_root_names[2:])))
-        data_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*path_root_names[:2])))
+        tlb_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*path_root_names[2:4])))
+        # filter out DRAM/LLC/DIR from caches
+        tlb_path = (dict(t) for t in {tuple(d.items()) for d in tlb_path})
+
+        # add per_core cache
+        data_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*(path_root_names[:2]))))
+        # add per_node cache
+        data_path = itertools.chain(data_path, *(util.iter_system(caches, name) for name in itertools.chain(*(path_root_names[4:]))))
+        # deduplicate
+        data_path = (dict(t) for t in {tuple(d.items()) for d in data_path})
+
         caches = util.combine_named(
             # Set prefetcher_activate
             ({ 'name': k,
@@ -409,8 +446,8 @@ class NormalizedConfiguration:
 
             # The end of the data path is the physical memory
             *((
-                path_end_in(util.iter_system(caches, cpu['L1I']), 'DRAM'),
-                path_end_in(util.iter_system(caches, cpu['L1D']), 'DRAM'),
+                path_end_in(util.iter_system(caches, cpu['L1I']), 'dummy_DRAM'),
+                path_end_in(util.iter_system(caches, cpu['L1D']), 'dummy_DRAM'),
                 path_end_in(util.iter_system(caches, cpu['ITLB']), cpu['PTW']),
                 path_end_in(util.iter_system(caches, cpu['DTLB']), cpu['PTW'])
              ) for cpu in cores),
@@ -434,6 +471,14 @@ class NormalizedConfiguration:
 
             ({ 'name': cpu['PTW'], 'frequency': cpu.get('frequency'), 'cpu': cpu.get('_index'), '_queue_factor': 32 } for cpu in cores)
         )
+        
+        pmem = util.combine_named(
+            pmem.values(),
+
+            ## DEPRECATION
+            # The listed keys are deprecated. For now, permit them but print a warning
+            (do_deprecation(dram, pmem_deprecation_keys, pmem_deprecation_warnings) for dram in pmem.values())
+        )
 
         cores = list(util.combine_named(cores,
             ({
@@ -450,7 +495,7 @@ class NormalizedConfiguration:
             'cores': cores,
             'caches': tuple(caches.values()),
             'ptws': tuple(ptws.values()),
-            'pmem': pmem,
+            'pmem': tuple(pmem.values()),
             'vmem': vmem
         }
         module_info = {

@@ -22,7 +22,6 @@ import multiprocessing as mp
 from . import util
 from . import cxx
 
-pmem_fmtstr = 'champsim::chrono::picoseconds{{{clock_period_dbus}}}, champsim::chrono::picoseconds{{{clock_period_mc}}}, std::size_t{{{_tRP}}}, std::size_t{{{_tRCD}}}, std::size_t{{{_tCAS}}}, std::size_t{{{_tRAS}}}, champsim::chrono::microseconds{{{_refresh_period}}}, {{{_ulptr}}}, {rq_size}, {wq_size}, {channels}, champsim::data::bytes{{{channel_width}}}, {_bank_rows}, {_bank_columns}, {ranks}, {bankgroups}, {banks}, {_refreshes_per_period}'
 vmem_fmtstr = 'champsim::data::bytes{{{pte_page_size}}}, {num_levels}, champsim::chrono::picoseconds{{{clock_period}*{minor_fault_penalty}}}, {dram_name}, {_randomization}'
 
 queue_fmtstr = '{rq_size}, {pq_size}, {wq_size}, champsim::data::bits{{{_offset_bits}}}, {_queue_check_full_addr:b}'
@@ -98,11 +97,33 @@ ptw_builder_parts = {
     'frequency': '.clock_period(champsim::chrono::picoseconds{{{^clock_period}}})'
 }
 
+pmem_builder_parts = {
+    'data_rate': '.dbus_period(champsim::chrono::picoseconds{{int(1000000/{data_rate})}})',
+    'frequency': '.mc_period(champsim::chrono::picoseconds{{int(1000000/{frequency})}})',
+    'tRP': '.t_rp(std::size_t{{{tRP}}})',
+    'tRCD': '.t_rcd(std::size_t{{{tRCD}}})',
+    'tCAS': '.t_cas(std::size_t{{{tCAS}}})',
+    'tRAS': '.t_ras(std::size_t{{{tRAS}}})',
+    'bank_rows': '.rows(std::size_t{{{bank_rows}}})',
+    'bank_columns': '.columns(std::size_t{{{bank_columns}}})',
+    'refresh_period': '.refresh_period(champsim::chrono::microseconds{{int(1000*{refresh_period})}})',
+    'refreshes_per_period': '.refreshes_per_period({{int({refreshes_per_period})}})',
+    'rq_size': '.rq_size({rq_size})',
+    'wq_size': '.wq_size({wq_size})',
+    'channels': '.channels({channels})',
+    'channel_width': '.channel_width(champsim::data::bytes{{{channel_width}}})',
+    'ranks': '.ranks({ranks})',
+    'bankgroups': '.bankgroups({bankgroups})',
+    'banks': '.banks({banks})'
+}
+
 def vector_string(iterable):
     ''' Produce a string that avoids a warning on clang under -Wbraced-scalar-init if there is only one member '''
     hoisted = list(iterable)
     if len(hoisted) == 1:
         return hoisted[0]
+    elif len(hoisted) == 0:
+        return ''
     return '{'+', '.join(hoisted)+'}'
 
 def get_cpu_builder(cpu, caches, ul_pairs):
@@ -209,6 +230,31 @@ def get_ptw_builder(ptw, ul_pairs):
     ), indent=1, line_end=''))
     yield from (part.format(**ptw, **local_params) for part in builder_parts)
 
+
+def get_dram_builder(pmem, ul_pairs):
+    '''
+    Generate a champsim::dram_builder
+    '''
+    required_parts = [
+        '.name("{name}")',
+        '.upper_levels({{{^upper_levels_string}}})',
+    ]
+
+    uppers = (v for v in ul_pairs if v[0] == pmem.get('name'))
+    local_params = {
+        '^upper_levels_string': vector_string(f'&channels.at({ul_pairs.index(v)})' for v in uppers)
+    }
+    if 'frequency' in pmem:
+        local_params['^clock_period'] = int(1000000/pmem['frequency'])
+    builder_parts = itertools.chain(util.multiline(itertools.chain(
+        ('champsim::dram_builder{{ champsim::defaults::default_dram }}',),
+        required_parts,
+        (v for k,v in pmem_builder_parts.items() if k in pmem),
+    ), indent=1, line_end=''))
+    yield from (part.format(**pmem, **local_params) for part in builder_parts)
+
+
+
 def get_ref_vector_function(rtype, func_name, basename):
     '''
     Generate a C++ function with the given name whose return type is a
@@ -264,6 +310,15 @@ def ptw_queue_defaults(ptw):
         '_queue_check_full_addr': False
     }
 
+def pmem_queue_defaults(pmem):
+    return {
+        'rq_size':'std::numeric_limits<std::size_t>::max()',
+        'wq_size':'std::numeric_limits<std::size_t>::max()',
+        'pq_size':'std::numeric_limits<std::size_t>::max()',
+        '_offset_bits':'champsim::lg2(BLOCK_SIZE)',
+        '_queue_check_full_addr':False
+    }
+
 def get_upper_levels(cores, caches, ptws):
     ''' Get a sequence of (lower_name, upper_name) for the given elements. '''
     def named_selector(elem, key):
@@ -299,14 +354,7 @@ def decorate_queues(caches, ptws, pmem):
     return util.chain(
             *({c['name']: cache_queue_defaults(c)} for c in caches),
             *({p['name']: ptw_queue_defaults(p)} for p in ptws),
-            {pmem['name']: {
-                    'rq_size':'std::numeric_limits<std::size_t>::max()',
-                    'wq_size':'std::numeric_limits<std::size_t>::max()',
-                    'pq_size':'std::numeric_limits<std::size_t>::max()',
-                    '_offset_bits':'champsim::lg2(BLOCK_SIZE)',
-                    '_queue_check_full_addr':False
-                }
-            }
+            *({p['name']: pmem_queue_defaults(p)} for p in pmem)
     )
 
 def get_queue_info(ul_pairs, decoration):
@@ -329,33 +377,34 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
     yield from module_include_files(datas)
 
     # Get fastest clock period in picoseconds
-    global_clock_period = int(1000000/max(x['frequency'] for x in itertools.chain(cores, caches, ptws, (pmem,))))
+    pmem_freq = [p for p in pmem if 'frequency' in p]
+    global_clock_period = int(1000000/max(x['frequency'] for x in itertools.chain(cores, caches, ptws, pmem_freq))) # pmem['frequency']
 
     channels_head, channels_tail = util.cut((f'champsim::channel{{{queue_fmtstr.format(**v)}}}' for v in queues), n=-1)
     channel_instantiation_body = ('channels{', *(v+',' for v in channels_head), *channels_tail, '},')
 
-    pmem_instantiation_body = (
-        'DRAM{',
-        pmem_fmtstr.format(
-            clock_period_dbus=int(1000000/pmem['data_rate']),
-            clock_period_mc=int(1000000/pmem['frequency']),
-            _tRP=int(pmem['tRP']),
-            _tRCD=int(pmem['tRCD']),
-            _tCAS=int(pmem['tCAS']),
-            _tRAS=int(pmem['tRAS']),
-            _bank_rows=int(pmem['bank_rows']), #added for supporting old configs, mainly column size change
-            _bank_columns=int(pmem['columns']*8 if 'columns' in pmem else pmem['bank_columns']),
-            _refresh_period=int(1000*pmem['refresh_period']),
-            _refreshes_per_period=int(pmem['refreshes_per_period']),
-            _ulptr=vector_string(f'&channels.at({ul_pairs.index(v)})' for v in ul_pairs if v[0] == pmem['name']),
-            **pmem),
-        '},'
-    )
+    # pmem_instantiation_body = (
+    #     'DRAM{',
+    #     pmem_fmtstr.format(
+    #         clock_period_dbus=int(1000000/pmem['data_rate']),
+    #         clock_period_mc=int(1000000/pmem['frequency']),
+    #         _tRP=int(pmem['tRP']),
+    #         _tRCD=int(pmem['tRCD']),
+    #         _tCAS=int(pmem['tCAS']),
+    #         _tRAS=int(pmem['tRAS']),
+    #         _bank_rows=int(pmem['bank_rows']), #added for supporting old configs, mainly column size change
+    #         _bank_columns=int(pmem['columns']*8 if 'columns' in pmem else pmem['bank_columns']),
+    #         _refresh_period=int(1000*pmem['refresh_period']),
+    #         _refreshes_per_period=int(pmem['refreshes_per_period']),
+    #         _ulptr=vector_string(f'&channels.at({ul_pairs.index(v)})' for v in ul_pairs if v[0] == pmem['name']),
+    #         **pmem),
+    #     '},'
+    # )
 
     vmem_instantiation_body = (
         'vmem{',
         vmem_fmtstr.format(
-            dram_name=pmem['name'], 
+            dram_name='drams.front()', 
             clock_period=global_clock_period,
             _randomization= '{}' if (isinstance(vmem['randomization'],bool) and vmem['randomization'] == False) else int(vmem['randomization']),
             **vmem),
@@ -365,6 +414,12 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
     ptw_instantiation_body = (
         'ptws {',
         *get_builder_function_call('PageTableWalker', map(functools.partial(get_ptw_builder, ul_pairs=ul_pairs), ptws)),
+        '},'
+    )
+
+    pmem_instantiation_body = (
+        'drams {',
+        *get_builder_function_call('MEMORY_CONTROLLER', map(functools.partial(get_dram_builder, ul_pairs=ul_pairs), pmem)),
         '},'
     )
 
@@ -402,6 +457,10 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
 
     yield from get_ref_vector_function('PageTableWalker', f'{classname}::ptw_view', 'ptws')
     yield ''
+    
+    # yield from cxx.function(f'{classname}::dram_view', [f'return {pmem["name"]};'], rtype='MEMORY_CONTROLLER&')
+    yield from get_ref_vector_function('MEMORY_CONTROLLER', f'{classname}::dram_view', 'drams')
+    yield ''
 
     yield from cxx.function(f'{classname}::operable_view', (
         'std::vector<std::reference_wrapper<champsim::operable>> retval{};',
@@ -409,13 +468,11 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
         'std::transform(std::begin(cores), std::end(cores), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(caches), std::end(caches), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(ptws), std::end(ptws), std::back_inserter(retval), make_ref);',
-        'retval.push_back(std::ref<champsim::operable>(DRAM));',
+        'std::transform(std::begin(drams), std::end(drams), std::back_inserter(retval), make_ref);',
         'return retval;'
     ), rtype='std::vector<std::reference_wrapper<champsim::operable>>')
     yield ''
 
-    yield from cxx.function(f'{classname}::dram_view', [f'return {pmem["name"]};'], rtype='MEMORY_CONTROLLER&')
-    yield ''
 
 def get_instantiation_header(num_cpus, env, build_id):
     yield '#include "environment.h"'
@@ -425,8 +482,9 @@ def get_instantiation_header(num_cpus, env, build_id):
     struct_body = (
         'private:',
         'std::vector<champsim::channel> channels;',
-        'MEMORY_CONTROLLER DRAM;',
+        'std::forward_list<MEMORY_CONTROLLER> drams;',
         'VirtualMemory vmem;',
+        # 'MEMORY_CONTROLLER DRAM;',
         'std::forward_list<PageTableWalker> ptws;',
         'std::forward_list<CACHE> caches;',
         'std::forward_list<O3_CPU> cores;',
@@ -440,7 +498,8 @@ def get_instantiation_header(num_cpus, env, build_id):
         'std::vector<std::reference_wrapper<O3_CPU>> cpu_view() final;',
         'std::vector<std::reference_wrapper<CACHE>> cache_view() final;',
         'std::vector<std::reference_wrapper<PageTableWalker>> ptw_view() final;',
-        'MEMORY_CONTROLLER& dram_view() final;',
+        'std::vector<std::reference_wrapper<MEMORY_CONTROLLER>> dram_view() final;',
+        # 'MEMORY_CONTROLLER& dram_view() final;',
         'std::vector<std::reference_wrapper<operable>> operable_view() final;'
     )
     struct_name = f'champsim::configured::generated_environment<0x{build_id}> final'

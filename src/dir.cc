@@ -58,8 +58,8 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
 {
   bool should_finalized = false;
   auto ret_pkt = resp_pkt;
-  ret_pkt.from = component_to_idx(0, NAME);
-  ret_pkt.to = component_to_idx(0, "LLC");
+  ret_pkt.from = component_to_idx(node, NAME);
+  ret_pkt.to = component_to_idx(node, "LLC");
   ret_pkt.v_address = mshr->first.v_address;
 
   switch (resp_pkt.type_) {
@@ -100,8 +100,8 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
 
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
-  fwd_pkt.from = component_to_idx(0, NAME);
-  fwd_pkt.to = component_to_idx(0, "DRAM");
+  fwd_pkt.from = component_to_idx(node, NAME);
+  fwd_pkt.to = component_to_idx(node, "DRAM");
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
   fwd_pkt.asid[1] = handle_pkt.asid[1];
@@ -142,7 +142,7 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
 template <>
 inline void CACHE::finish_packet<4>(const response_type& packet)
 {
-  auto local_idx = component_to_idx(cpu, NAME);
+  auto local_idx = component_to_idx(node, NAME);
   CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), packet.address, idx_to_component(packet.from), idx_to_component(packet.to),
                   response_state_names.at(champsim::to_underlying(packet.type_)));
 
@@ -165,6 +165,7 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
 {
 
   cpu = mshr.first.cpu;
+  node = cpu / 2;
 
   for (auto& resp : mshr.first.reqs.front().pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
@@ -257,6 +258,7 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
 {
 
   cpu = handle_pkt.cpu;
+  node = cpu / 2;
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -304,7 +306,7 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
 
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
     for (auto* ret : handle_pkt.to_return) {
-      response.from = component_to_idx(cpu, NAME);
+      response.from = component_to_idx(node, NAME);
       response.to = handle_pkt.from;
       response.type_ = response_state::None;
       LOG("Response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from);
@@ -333,6 +335,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
   }
 
   cpu = handle_pkt.cpu;
+  node = cpu / 2;
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();
@@ -400,7 +403,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     // should find a victim cache line to fill
     auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
     int retry = 0;
-    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < NUM_WAY) {
+    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
       vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
                                                       handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
       const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion

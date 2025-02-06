@@ -167,7 +167,7 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
   fwd_pkt.from = component_to_idx(cpu, NAME);
-  fwd_pkt.to = component_to_idx(0, "LLC");
+  fwd_pkt.to = component_to_idx(node, "LLC");
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
   fwd_pkt.asid[1] = handle_pkt.asid[1];
@@ -240,7 +240,7 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
         resp_pkt.type_ = response_state::DATA;
         resp_pkt.ack = 0;
         resp_pkt.from = handle_pkt.to;
-        resp_pkt.to = component_to_idx(0, "LLC");
+        resp_pkt.to = component_to_idx(node, "LLC");
         to_allocate.first.reqs.front().to_return.push_back(idx_to_return(resp_pkt.to));
         to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, to_allocate.first.reqs.front().to_return.size() - 1);
       }
@@ -291,6 +291,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
 {
 
   cpu = mshr.first.cpu;
+  node = cpu / 2;
 
   for (auto& resp : mshr.first.reqs.front().pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
@@ -404,6 +405,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt)
 {
 
   cpu = handle_pkt.cpu;
+  node = cpu / 2;
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -455,7 +457,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt)
         response.from = component_to_idx(cpu, NAME);
         response.to = handle_pkt.from;
         response.ack = -1;
-        assert(response.to == component_to_idx(0, "LLC"));
+        assert(response.to == component_to_idx(node, "LLC"));
         response.type_ = response_state::ACK;
         LOG("Response:", response.address.slice_upper(OFFSET_BITS), response.address, response_state_names.at(champsim::to_underlying(response.type_)),
             idx_to_component(return_to_idx(ret)));
@@ -534,6 +536,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
   }
 
   cpu = handle_pkt.cpu;
+  node = cpu / 2;
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();
@@ -603,11 +606,11 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
     auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
     int retry = 0;
     std::vector<int> choices{};
-    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < NUM_WAY) {
+    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
       vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
                                                       handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
       const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
-      choices.push_back(vic_way_idx);
+      choices.push_back(static_cast<int>(vic_way_idx));
       // update replacement stat to prevent it choose this cache line again
       impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
                                     translate_request_state(handle_pkt.req.type_), true);

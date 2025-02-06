@@ -674,12 +674,14 @@ long O3_CPU::handle_memory_return()
   for (champsim::bandwidth l1i_bw{FETCH_WIDTH}, to_read{L1I_BANDWIDTH};
        l1i_bw.has_remaining() && to_read.has_remaining() && !L1I_bus.lower_level->returned.empty(); to_read.consume()) {
     auto& l1i_entry = L1I_bus.lower_level->returned.front();
-
+    LOG(name(), "L1I returned instr_id:", CACHE::idx_to_component(l1i_entry.from), CACHE::idx_to_component(l1i_entry.to), l1i_entry.v_address,
+        l1i_entry.address, l1i_entry.instr_depend_on_me.size());
     while (l1i_bw.has_remaining() && !l1i_entry.instr_depend_on_me.empty()) {
       auto fetched = std::find_if(std::begin(IFETCH_BUFFER), std::end(IFETCH_BUFFER), ooo_model_instr::matches_id(l1i_entry.instr_depend_on_me.front()));
       if (fetched != std::end(IFETCH_BUFFER) && champsim::block_number{fetched->ip} == champsim::block_number{l1i_entry.v_address} && fetched->fetch_issued) {
         fetched->fetch_completed = true;
         l1i_bw.consume();
+        LOG("IFETCH", "instr_id:", fetched->instr_id, "fetch completed");
         ++progress;
 
         if constexpr (champsim::debug_print) {
@@ -844,7 +846,10 @@ bool CacheBus::issue_read(request_type data_packet)
   data_packet.type_ = request_type::LOAD;
   data_packet.to_return = {&lower_level->returned};
 
-  return lower_level->add_rq(data_packet);
+  bool ret = lower_level->add_rq(data_packet);
+  LOG("Issue read", cpu, CACHE::idx_to_component(data_packet.from), CACHE::idx_to_component(data_packet.to), data_packet.v_address, data_packet.address,
+      data_packet.instr_id, ret, data_packet.instr_depend_on_me.size());
+  return ret;
 }
 
 bool CacheBus::issue_write(request_type data_packet)
@@ -855,5 +860,8 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.type_ = request_type::WRITE;
   data_packet.response_requested = false;
 
-  return lower_level->add_wq(data_packet);
+  bool ret = lower_level->add_wq(data_packet);
+  LOG("Issue write", cpu, CACHE::idx_to_component(data_packet.from), CACHE::idx_to_component(data_packet.to), data_packet.v_address, data_packet.address,
+      data_packet.instr_id, ret, data_packet.instr_depend_on_me.size());
+  return ret;
 }

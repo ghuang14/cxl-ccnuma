@@ -2,10 +2,17 @@
 
 ROOT_DIR=$(pwd)/../
 full_build=0
+config=0
 
 
 if [ $# -eq 1 ]; then
-    full_build=$1
+    if [ $1 -eq 1 ]; then
+        config=1
+    elif [ $1 -eq 2 ]; then
+        full_build=2
+    elif [ $1 -eq 3 ]; then
+        full_build=1
+    fi
 fi
 cd $ROOT_DIR
 
@@ -20,5 +27,9 @@ elif [ $full_build -eq 2 ]; then
     make clean
 fi
 
-./config.sh wol2_champsim_config.json
-make all -j$(nproc) &> output.log
+if [ $config -eq 1 ]; then
+    ./config.sh multi_node.json &> output.log
+else
+    ./config.sh multi_node.json
+    make all -j$(nproc) &> output.log
+fi

@@ -26,11 +26,13 @@
 #include <fmt/core.h>
 
 #include "cache.h"
+#include "dram_builder.h"
 #include "environment.h"
 #include "ooo_cpu.h"
 #include "operable.h"
 #include "phase_info.h"
 #include "tracereader.h"
+#include "vmem.h"
 
 constexpr int DEADLOCK_CYCLE{20000};
 
@@ -174,11 +176,13 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
   std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.sim_cache_stats), [](const CACHE& cache) { return cache.sim_stats; });
   std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.roi_cache_stats), [](const CACHE& cache) { return cache.roi_stats; });
 
-  auto dram = env.dram_view();
-  std::transform(std::begin(dram.channels), std::end(dram.channels), std::back_inserter(stats.sim_dram_stats),
-                 [](const DRAM_CHANNEL& chan) { return chan.sim_stats; });
-  std::transform(std::begin(dram.channels), std::end(dram.channels), std::back_inserter(stats.roi_dram_stats),
-                 [](const DRAM_CHANNEL& chan) { return chan.roi_stats; });
+  auto drams = env.dram_view();
+  for (const auto& dram : drams) {
+    std::transform(std::begin(dram.get().channels), std::end(dram.get().channels), std::back_inserter(stats.sim_dram_stats),
+                   [](const DRAM_CHANNEL& chan) { return chan.sim_stats; });
+    std::transform(std::begin(dram.get().channels), std::end(dram.get().channels), std::back_inserter(stats.roi_dram_stats),
+                   [](const DRAM_CHANNEL& chan) { return chan.roi_stats; });
+  }
 
   return stats;
 }
@@ -186,35 +190,115 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
 // simulation entry point
 std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces)
 {
+  int nodes = 2; // nodes count, divide vmem(ptw,cpu)/dram according to this
+  auto ptws = env.ptw_view();
+  auto caches = env.cache_view();
+  auto cpus = env.cpu_view();
+
+  auto default_drams = env.dram_view();
+  // std::vector<MEMORY_CONTROLLER> sys_drams;
+  // for (auto i = 0; i < nodes; i++) {
+  //   sys_drams.emplace_back(default_dram, static_cast<uint32_t>(i));
+  // }
+  auto* default_vmem = ptws.front().get().vmem;
+  std::vector<std::shared_ptr<VirtualMemory>> sys_vmems;
+  for (auto i = 0; i < nodes; i++) {
+    std::random_device rd;
+    std::mt19937_64 gen(rd());
+    std::uniform_int_distribution<uint64_t> dis;
+    auto randomization_seed = dis(gen);
+    auto vmem =
+        std::make_shared<VirtualMemory>(default_vmem->pte_page_size, default_vmem->pt_levels, default_vmem->minor_fault_penalty, env.dram_view().at(i), 1);
+    sys_vmems.push_back(vmem);
+  }
+
+  auto numcores_len = std::to_string(cpus.size()).length();
+  auto numnodes_len = std::to_string(nodes).length();
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1dcaches = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1icaches = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> llcs = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> dirs = {};
+  for (auto cache : caches) {
+    auto pos = cache.get().NAME.find("cpu");
+    if (pos != std::string::npos) { // L1I L1D TLBs
+      auto cpu_id = std::stoi(cache.get().NAME.substr(pos + 3, numcores_len));
+      if (cache.get().NAME.find("L1I") != std::string::npos) {
+        l1icaches.emplace_back(cache, cpu_id);
+      } else if (cache.get().NAME.find("L1D") != std::string::npos) {
+        l1dcaches.emplace_back(cache, cpu_id);
+      }
+    } else { // DIR/LLC
+      pos = cache.get().NAME.find("node");
+      if (pos != std::string::npos) {
+        auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
+        if (cache.get().NAME.find("DIR") != std::string::npos) {
+          dirs.emplace_back(cache, node_id);
+        } else if (cache.get().NAME.find("LLC") != std::string::npos) {
+          llcs.emplace_back(cache, node_id);
+        }
+      }
+      // default DIR and LLC
+    }
+  }
+
+  std::sort(std::begin(l1dcaches), std::end(l1dcaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(l1icaches), std::end(l1icaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(llcs), std::end(llcs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(dirs), std::end(dirs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+
+  for (size_t i = 0; i < cpus.size(); i++) {
+    ptws[i].get().vmem = sys_vmems[i / nodes].get();
+  }
+  // for (auto i = 0; i < nodes; i++) {
+  //   sys_vmems[i].get()->set_dram(&(env.dram_view().at(i).get()));
+  // }
+
+  LOG("Printing Cache Subsystem Configuration...");
+  for (const auto& cache : caches) {
+    LOG("Cache", cache.get().NAME);
+  }
+  LOG("Printing CPU Subsystem Configuration...");
+  for (const auto& cpu : cpus) {
+    LOG("CPU", cpu.get().cpu);
+  }
+  LOG("Printing PTW Subsystem Configuration...");
+  for (const auto& ptw : ptws) {
+    LOG("PTW", ptw.get().NAME);
+  }
+  LOG("Printing DRAM Subsystem Configuration...");
+  for (const auto& dram : env.dram_view()) {
+    LOG("DRAM", dram.get().NAME);
+  }
+
+  // Initialize operables
   for (champsim::operable& op : env.operable_view()) {
     op.initialize();
   }
 
-  auto ptws = env.ptw_view();
-  auto caches = env.cache_view();
-  auto cpus = env.cpu_view();
-  auto dram = env.dram_view();
-
-  auto numcores_len = std::to_string(cpus.size()).length();
   for (auto& ptw : ptws) {
     auto pos = ptw.get().NAME.find("cpu");
     assert(pos != std::string::npos);
     auto cpu_id = std::stoi(ptw.get().NAME.substr(pos + 3, numcores_len));
+    LOG("init:", cpu_id, ptw.get().NAME, CACHE::component_to_idx(cpu_id, ptw.get().NAME));
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "PTW"), ptw.get().get_lower_level());
   }
 
   for (auto& cache : caches) {
     auto pos = cache.get().NAME.find("cpu");
-    if (pos != std::string::npos) {
+    if (pos != std::string::npos) { // per core L1I/L1D/TLB/PTW
       auto cpu_id = std::stoi(cache.get().NAME.substr(pos + 3, numcores_len));
+      LOG("init:", cpu_id, cache.get().NAME, CACHE::component_to_idx(cpu_id, cache.get().NAME));
       CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, cache.get().NAME), cache.get().lower_level);
-    } else { // DIR/LLC
-      CACHE::init_channel_map(CACHE::component_to_idx(0, cache.get().NAME), cache.get().lower_level);
+    } else if ((pos = cache.get().NAME.find("node")) != std::string::npos) { // per node DIR/LLC
+      auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
+      LOG("init:", node_id, cache.get().NAME, CACHE::component_to_idx(node_id, cache.get().NAME));
+      CACHE::init_channel_map(CACHE::component_to_idx(node_id, cache.get().NAME), cache.get().lower_level);
     }
   }
 
   for (auto& cpu : cpus) {
     auto cpu_id = cpu.get().cpu;
+    LOG("init:", cpu_id, CACHE::component_to_idx(cpu_id, "CPU_IBUS"), CACHE::component_to_idx(cpu_id, "CPU_DBUS"));
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_IBUS"), cpu.get().get_l1i_lower_level());
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_DBUS"), cpu.get().get_l1d_lower_level());
   }

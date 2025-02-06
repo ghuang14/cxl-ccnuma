@@ -30,6 +30,7 @@
 #include "address.h"
 #include "channel.h"
 #include "chrono.h"
+#include "dram_builder.h"
 #include "dram_stats.h"
 #include "extent_set.h"
 #include "operable.h"
@@ -126,6 +127,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
   };
   using value_type = request_type;
   using queue_type = std::vector<std::optional<value_type>>;
+  uint32_t node = 0;
   queue_type WQ;
   queue_type RQ;
 
@@ -202,6 +204,12 @@ class MEMORY_CONTROLLER : public champsim::operable
   using channel_type = champsim::channel;
   using request_type = typename channel_type::request_type;
   using response_type = typename channel_type::response_type;
+
+public:
+  uint32_t node = 0;
+  std::string NAME{};
+
+private:
   std::vector<channel_type*> queues;
   const champsim::data::bytes channel_width;
 
@@ -217,18 +225,25 @@ class MEMORY_CONTROLLER : public champsim::operable
 public:
   std::vector<DRAM_CHANNEL> channels;
 
-  MEMORY_CONTROLLER(champsim::chrono::picoseconds dbus_period, champsim::chrono::picoseconds mc_period, std::size_t t_rp, std::size_t t_rcd, std::size_t t_cas,
-                    std::size_t t_ras, champsim::chrono::microseconds refresh_period, std::vector<channel_type*>&& ul, std::size_t rq_size, std::size_t wq_size,
-                    std::size_t chans, champsim::data::bytes chan_width, std::size_t rows, std::size_t columns, std::size_t ranks, std::size_t bankgroups,
-                    std::size_t banks, std::size_t refreshes_per_period);
-
+  MEMORY_CONTROLLER(std::string name, champsim::chrono::picoseconds dbus_period, champsim::chrono::picoseconds mc_period, std::size_t t_rp, std::size_t t_rcd,
+                    std::size_t t_cas, std::size_t t_ras, champsim::chrono::microseconds refresh_period, std::vector<channel_type*>&& ul, std::size_t rq_size,
+                    std::size_t wq_size, std::size_t chans, champsim::data::bytes chan_width, std::size_t rows, std::size_t columns, std::size_t ranks,
+                    std::size_t bankgroups, std::size_t banks, std::size_t refreshes_per_period);
+  explicit MEMORY_CONTROLLER(champsim::dram_builder builder);
+  // MEMORY_CONTROLLER(const MEMORY_CONTROLLER&);
+  // MEMORY_CONTROLLER(const MEMORY_CONTROLLER&, uint32_t node_id);
+  // MEMORY_CONTROLLER& operator=(const MEMORY_CONTROLLER&) = delete;
+  // MEMORY_CONTROLLER(MEMORY_CONTROLLER&&) = delete;
+  // MEMORY_CONTROLLER& operator=(MEMORY_CONTROLLER&&) = delete;
   void initialize() final;
   long operate() final;
   void begin_phase() final;
   void end_phase(unsigned cpu) final;
   void print_deadlock() final;
+  std::string name() const final { return NAME; }
 
   [[nodiscard]] champsim::data::bytes size() const;
+  [[nodiscard]] std::vector<channel_type*>& get_upper_levels() { return queues; }
 };
 
 using namespace std::literals::string_view_literals;

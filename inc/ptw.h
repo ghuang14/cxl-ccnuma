@@ -97,6 +97,7 @@ public:
 
   void begin_phase() final;
   void print_deadlock() final;
+  std::string name() const final { return NAME; }
 
   channel_type* get_lower_level() { return lower_level; }
 };

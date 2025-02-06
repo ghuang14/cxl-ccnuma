@@ -23,10 +23,32 @@
 #include "../replacement/lru/lru.h"
 #include "cache_builder.h"
 #include "core_builder.h"
+#include "dram_builder.h"
 #include "ptw_builder.h"
 
 namespace champsim::defaults
 {
+const auto default_dram = champsim::dram_builder{}
+                              .name("dummy_DRAM")
+                              .dbus_period(champsim::chrono::picoseconds{250})
+                              .mc_period(champsim::chrono::picoseconds{250})
+                              .t_rp(15)
+                              .t_rcd(15)
+                              .t_cas(15)
+                              .t_ras(30)
+                              .refresh_period(champsim::chrono::microseconds{64})
+                              .upper_levels({})
+                              .rq_size(64)
+                              .wq_size(64)
+                              .channels(1)
+                              .channel_width(champsim::data::bytes{8})
+                              .rows(8192)
+                              .columns(2048)
+                              .ranks(1)
+                              .bankgroups(8)
+                              .banks(4)
+                              .refreshes_per_period(8192);
+
 const auto default_core =
     champsim::core_builder<champsim::core_builder_module_type_holder<hashed_perceptron>, champsim::core_builder_module_type_holder<basic_btb>>{}
         .dib_set(32)
