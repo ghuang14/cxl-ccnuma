@@ -176,7 +176,7 @@ long DRAM_CHANNEL::finish_dbus_request()
     // assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
     response.from = CACHE::component_to_idx(node, "DRAM");
     for (auto* ret : active_request->pkt->value().to_return) {
-      response.to = CACHE::return_to_idx(ret);
+      response.to = CACHE::lower_return_to_idx(ret);
       LOG("response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           CACHE::idx_to_component(response.from), CACHE::idx_to_component(response.to));
       ret->push_back(response);
@@ -490,7 +490,7 @@ void DRAM_CHANNEL::check_read_collision()
         response.type_ = response_type::MEMORY_DATA;
         response.from = CACHE::component_to_idx(node, "DRAM");
         for (auto* ret : rq_it->value().to_return) {
-          response.to = CACHE::return_to_idx(ret);
+          response.to = CACHE::lower_return_to_idx(ret);
           ret->push_back(response);
         }
 

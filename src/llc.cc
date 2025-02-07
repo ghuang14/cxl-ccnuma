@@ -77,14 +77,45 @@ void CACHE::mshr_and_forward_packet<3>(const CACHE::response_type& resp_pkt, std
     mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
     mshr->first.tofill_sharers.clear();
     mshr->first.tofill_sharers.insert(resp_pkt.from);
+    LOG("Add sharer:", _name(node, NAME), _vaddress(resp_pkt, OFFSET_BITS), _paddress(resp_pkt), mshr->first.tofill_sharers.size(),
+        idx_to_component(resp_pkt.from));
     mshr->first.tofill_owner = resp_pkt.from;
     mshr->second.state_ = STATE::MT;
     should_finalized = true;
     break;
   }
+  case response_state::DATA: {
+    switch (mshr->second.state_) {
+    case STATE::SS: {
+      mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
+                                                    current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
+      ret_pkt.type_ = response_state::DATA;
+      mshr->first.reqs.front().pending_resps.emplace_back(ret_pkt, 0);
+      mshr->first.tofill_sharers.insert(mshr->first.reqs.front().from);
+      should_finalized = true;
+      break;
+    }
+    default:
+      LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)));
+    }
+    break;
+  }
+  case response_state::UNBLOCK: {
+    switch (mshr->second.state_) {
+    case STATE::SS: {
+      mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
+      mshr->first.tofill_sharers.insert(resp_pkt.from);
+      LOG("Add sharer:", _name(node, NAME), _vaddress(resp_pkt, OFFSET_BITS), _paddress(resp_pkt), mshr->first.tofill_sharers.size(),
+          idx_to_component(resp_pkt.from));
+      should_finalized = true;
+      break;
+    }
+    default:
+      LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)));
+    }
+    break;
+  }
   case response_state::MEMORY_ACK:
-  case response_state::DATA:
-  case response_state::UNBLOCK:
   default:
     LOG("Warn: unexpected response type:", response_state_names.at(champsim::to_underlying(resp_pkt.type_)));
   }
@@ -143,6 +174,8 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
     case request_state::GETS: {
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_sharers.insert(handle_pkt.from);
+      LOG("Add sharer:", _name(node, NAME), _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), to_allocate.first.tofill_sharers.size(),
+          idx_to_component(handle_pkt.from));
       to_allocate.second.state_ = STATE::SS;
       fwd_pkt.type_ = request_state::GETS;
       fwd_pkts.push_back(fwd_pkt);
@@ -152,6 +185,8 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
     case request_state::UPGRADE: {
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_sharers.insert(handle_pkt.from);
+      LOG("Add sharer:", _name(node, NAME), _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), to_allocate.first.tofill_sharers.size(),
+          idx_to_component(handle_pkt.from));
       to_allocate.second.state_ = STATE::MT;
       fwd_pkt.type_ = request_state::GETS;
       fwd_pkts.push_back(fwd_pkt);
@@ -179,7 +214,7 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
         fwd_pkt.type_ = request_state::INV;
         fwd_pkt.to = sharer;
         fwd_pkt.from = handle_pkt.from;
-        fwd_pkt.to_return = {idx_to_return(handle_pkt.from)};
+        fwd_pkt.to_return = {idx_to_lower_return(handle_pkt.from)};
         fwd_pkts.push_back(fwd_pkt);
       }
       response_type resp_pkt{fwd_pkt};
@@ -204,7 +239,7 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
         fwd_pkt.type_ = request_state::INV;
         fwd_pkt.to = sharer;
         fwd_pkt.from = handle_pkt.from;
-        fwd_pkt.to_return = {idx_to_return(handle_pkt.from)};
+        fwd_pkt.to_return = {idx_to_lower_return(handle_pkt.from)};
         fwd_pkts.push_back(fwd_pkt);
       }
       response_type resp_pkt{fwd_pkt};
@@ -226,6 +261,8 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
     case request_state::GETX: {
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_sharers.insert(handle_pkt.from);
+      LOG("Add sharer:", _name(node, NAME), _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), to_allocate.first.tofill_sharers.size(),
+          idx_to_component(handle_pkt.from));
       to_allocate.second.state_ = STATE::MT;
       response_type resp_pkt{fwd_pkt};
       resp_pkt.from = handle_pkt.to;
@@ -248,10 +285,10 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
       auto way = std::find_if(set_begin, set_end,
                               [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
       assert(way != set_end && way->second.state_ == STATE::MT && way->first.sharers.size() == 1);
-      fwd_pkt.from = handle_pkt.from;
+      fwd_pkt.from = handle_pkt.to;
       fwd_pkt.to = *way->first.sharers.begin();
       fwd_pkt.type_ = request_state::Fwd_GETS;
-      fwd_pkt.to_return = {idx_to_return(fwd_pkt.from), idx_to_return(handle_pkt.to)};
+      fwd_pkt.to_return = {idx_to_lower_return(fwd_pkt.from)};
       fwd_pkts.push_back(fwd_pkt);
       to_allocate.second.state_ = STATE::SS;
       break;
@@ -283,9 +320,8 @@ inline void CACHE::finish_packet<3>(const response_type& packet)
     assert(0);
   }
 
-  LOG("Handle Finish packet:", packet.address.slice_upper(OFFSET_BITS), packet.address, idx_to_component(packet.from), idx_to_component(packet.to),
-      cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)), cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)),
-      response_state_names.at(champsim::to_underlying(packet.type_)));
+  LOG(_name(node, NAME), _recv, _resp, _vaddress(packet, OFFSET_BITS), _paddress(packet), idx_to_component(packet.from), _cache_state(mshr->second),
+      _response_name(packet));
   mshr_and_forward_packet<3>(packet, mshr);
 }
 
@@ -299,8 +335,11 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
   for (auto& resp : mshr.first.reqs.front().pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
     mshr.first.reqs.front().to_return[resp.second]->push_back(resp.first);
-    LOG("Response:", resp.first.address.slice_upper(OFFSET_BITS), resp.first.address, response_state_names.at(champsim::to_underlying(resp.first.type_)),
-        idx_to_component(resp.first.to), idx_to_component(return_to_idx(mshr.first.reqs.front().to_return[resp.second])));
+    CHAMPSIM_ASSERT((lower_return_to_idx(mshr.first.reqs.front().to_return[resp.second])) == (resp.first.to),
+                    "Error: response packet is sent to wrong component", idx_to_component(resp.first.to),
+                    lower_return_to_idx(mshr.first.reqs.front().to_return[resp.second]));
+    LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), idx_to_component(resp.first.to), _cache_state(mshr.second),
+        _response_name(resp.first));
   }
   mshr.first.reqs.front().pending_resps.clear();
 
@@ -431,6 +470,8 @@ inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt)
                                 translate_request_state(handle_pkt.req.type_), hit);
 
   if (hit) {
+    LOG(_name(node, NAME), _recv, _req, _hit, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+        _cache_state(way->second), _request_name(handle_pkt.req));
     sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
 
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
@@ -441,6 +482,8 @@ inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt)
         response.to = handle_pkt.req.from;
         response.type_ = response_state::DATA;
         way->first.sharers.insert(handle_pkt.req.from);
+        LOG(_name(node, NAME), _send, _resp, _vaddress(response, OFFSET_BITS), _paddress(response), idx_to_component(response.to), _cache_state(way->second),
+            _response_name(response));
         ret->push_back(response);
       }
       break;
@@ -452,6 +495,8 @@ inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt)
       response.to = handle_pkt.req.from;
       response.type_ = response_state::WB_ACK;
       for (auto* ret : handle_pkt.req.to_return) {
+        LOG(_name(node, NAME), _send, _resp, _vaddress(response, OFFSET_BITS), _paddress(response), idx_to_component(response.to), _cache_state(way->second),
+            _response_name(response));
         ret->push_back(response);
       }
       assert(handle_pkt.req.to_return.size() == 1);
@@ -507,10 +552,9 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
 
     // note: the STATE of the MSHR entry is the upcoming state of this cache line after the mshr's request_group is done
     *mshr = mshr_type::merge<3>(*mshr, to_allocate);
-    LOG("Handle Miss: merge", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, idx_to_component(handle_pkt.from),
-        idx_to_component(handle_pkt.to), idx_to_component(handle_pkt.from), request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)),
-        cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-        cache_block_state_names.at(champsim::to_underlying(mshr->second.state_)));
+    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+        idx_to_component(handle_pkt.to), _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]",
+        _request_name(mshr->first.reqs.front()), "[req-count]", mshr_pkts.size());
     return true;
   }
 
@@ -546,9 +590,9 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
     return false;
   }
 
-  LOG("Handle Miss: add", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, idx_to_component(handle_pkt.from), idx_to_component(handle_pkt.to),
-      cache_block_state_names.at(champsim::to_underlying(cur_state.state_)), cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)),
-      request_state_names.at(champsim::to_underlying(to_allocate.first.reqs.front().type_)), mshr_pkts.size());
+  LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from), "[cur-state]",
+      _cache_state(cur_state), "[to]", _cache_state(to_allocate.second), "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]",
+      mshr_pkts.size());
 
   const auto should_replace = (way == set_end);
   if (should_replace) {
@@ -568,10 +612,7 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
     assert(vic_way != set_end);
     if (vic_way->first.pending_replacement != 0) {
       // all cache lines in this set are in replacement state
-      for (auto pending_way = set_begin; pending_way != set_end; pending_way++) {
-        LOG("Pending way:", pending_way->first.address.slice_upper(OFFSET_BITS), pending_way->first.address,
-            cache_block_state_names.at(champsim::to_underlying(pending_way->second.state_)), pending_way->first.pending_replacement);
-      }
+      LOG("Warn: all cache lines in set are in replacement state:", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, retry);
       return false;
     }
     const auto vic_way_idx = std::distance(set_begin, vic_way);
@@ -584,6 +625,8 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
 
     if (vic_way->first.pending_replacement == 1) {
       request_type replacement_packet;
+      replacement_packet.from = handle_pkt.to;
+      replacement_packet.to = handle_pkt.to;
 
       replacement_packet.cpu = handle_pkt.cpu;
       replacement_packet.address = vic_way->first.address;
@@ -593,7 +636,9 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
       replacement_packet.type_ = request_state::Replacement;
       replacement_packet.pf_metadata = vic_way->first.pf_metadata;
       replacement_packet.response_requested = false;
-
+      LOG(_name(node, NAME), _send, _req, _vaddress(replacement_packet, OFFSET_BITS), _paddress(replacement_packet), idx_to_component(replacement_packet.from),
+          _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]", vic_way_idx, "[cur-req]",
+          _request_name(to_allocate.first.reqs.front()));
       bool success = lower_level->add_coh_req(replacement_packet);
       assert(success);
     }
@@ -611,7 +656,9 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
   auto msg_type = std::begin(dispatch_pkts);
   for (auto& mshr_pkt : mshr_pkts) {
     should_allocate_mshr |= mshr_pkt.response_requested;
-    auto* channel = idx_to_channel(mshr_pkt.from);
+    auto* channel = idx_to_random_upper_channel(mshr_pkt.to);
+    LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), idx_to_component(mshr_pkt.from),
+        idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
     success =
         success
         && (((*msg_type == 0)
@@ -635,8 +682,6 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
 template <>
 long CACHE::cache_operate<3>()
 {
-  // todo(gh14): temporarily only support LLC
-
   long progress{0};
   auto is_ready = [time = current_time](const auto& entry) {
     return entry.event_cycle <= time;
@@ -668,16 +713,18 @@ long CACHE::cache_operate<3>()
 
   champsim::bandwidth fill_bw{MAX_FILL};
   for (auto q : {std::ref(MSHR)}) {
-    auto fill_begin = std::begin(q.get());
-    auto fill_end = std::end(q.get());
-    auto need_fill_end = std::stable_partition(fill_begin, fill_end, [this](const auto& x) { return CACHE::need_fill(x); });
-    auto non_fill_complete_end = std::stable_partition(need_fill_end, fill_end, [this](auto& x) { return this->handle_fill<3>(x); });
-    auto pending_fill =
-        std::stable_partition(fill_begin, need_fill_end, [time = current_time](const auto& x) { return x.first.data_promise.is_ready_at(time); });
-    auto complete_end = std::stable_partition(fill_begin, pending_fill, [this, &q](auto& x) { return this->handle_fill<3>(x); });
-    q.get().erase(need_fill_end, non_fill_complete_end);
-    fill_bw.consume(std::distance(fill_begin, complete_end));
-    q.get().erase(fill_begin, complete_end);
+    auto mshr_begin = std::begin(q.get());
+    auto mshr_end = std::end(q.get());
+    auto non_fill_end = std::stable_partition(mshr_begin, mshr_end, [this, time = current_time](const auto& x) { return !CACHE::need_fill(x); });
+    auto non_fill_complete_end = std::stable_partition(mshr_begin, non_fill_end, [this](auto& x) { return this->handle_fill<3>(x); });
+    q.get().erase(mshr_begin, non_fill_complete_end);
+    mshr_begin = std::begin(q.get());
+    mshr_end = std::end(q.get());
+    auto fill_end = std::stable_partition(mshr_begin, mshr_end,
+                                          [time = current_time](const auto& x) { return CACHE::need_fill(x) && x.first.data_promise.is_ready_at(time); });
+    auto fill_complete_end = std::stable_partition(mshr_begin, fill_end, [this, &q](auto& x) { return this->handle_fill<3>(x); });
+    fill_bw.consume(std::distance(mshr_begin, fill_complete_end));
+    q.get().erase(mshr_begin, fill_complete_end);
   }
 
   const champsim::bandwidth::maximum_type bandwidth_from_tag_checks{champsim::to_underlying(MAX_TAG) * (long)(HIT_LATENCY / clock_period)
@@ -763,7 +810,7 @@ long CACHE::cache_operate<3>()
             idx_to_component(resp.first.from), idx_to_component(resp.first.to));
       }
       for (auto& returned : mshr.first.reqs.front().to_return) {
-        LOG(" RETURNED:", idx_to_component(return_to_idx(returned)));
+        LOG(" RETURNED:", idx_to_component(lower_return_to_idx(returned)));
       }
     }
   }

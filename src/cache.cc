@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <numeric>
+#include <regex>
 #include <fmt/core.h>
 
 #include "bandwidth.h"
@@ -188,7 +189,7 @@ std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<requ
                              || req.type_ == request_state::TRANSLATION || req.type_ == request_state::MEMORY_READ || req.type_ == request_state::UPGRADE
                              || req.type_ == request_state::Fwd_GETS || req.type_ == request_state::Fwd_GETX);
     const auto send_to_coh = (req.type_ == request_state::INV || req.type_ == request_state::Replacement);
-    auto* channel = idx_to_channel(req.from);
+    auto* channel = idx_to_lower_channel(req.from);
     send_to_pq ? (pq_count++) : (send_to_rq ? (rq_count++) : (send_to_wq ? (wq_count++) : static_cast<int>(true)));
     ret.first = ret.first && (send_to_pq || send_to_rq || send_to_wq || send_to_coh)
                 && ((send_to_pq ? (channel->pq_occupancy() + pq_count <= channel->pq_size())
@@ -946,6 +947,19 @@ void CACHE::initialize()
 {
   impl_prefetcher_initialize();
   impl_initialize_replacement();
+  std::regex re(R"(cpu(\d+))");
+  std::smatch match;
+
+  if (std::regex_search(NAME, match, re)) {
+    cpu = std::stoi(match[1].str());
+    node = cpu / 2;
+    return;
+  }
+
+  re = (R"(node(\d+))");
+  if (std::regex_search(NAME, match, re)) {
+    node = std::stoi(match[1].str());
+  }
 }
 
 void CACHE::begin_phase()
@@ -1036,7 +1050,6 @@ void CACHE::print_deadlock()
 
 long CACHE::operate()
 {
-  return default_operate();
   if (NAME.find("TLB") != std::string::npos) {
     return tlb_operate();
   }

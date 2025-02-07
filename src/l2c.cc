@@ -339,7 +339,7 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     // const auto send_to_coh = (mshr_pkt.type_ == request_state::INV || mshr_pkt.type_ == request_state::Replacement);
 
     send_to_pq ? (pq_count++) : (send_to_rq ? (rq_count++) : (send_to_wq ? (wq_count++) : static_cast<int>(true)));
-    auto* channel = idx_to_channel(mshr_pkt.to);
+    auto* channel = idx_to_random_upper_channel(mshr_pkt.to);
     can_proceed = can_proceed
                   && ((send_to_pq ? (channel->pq_occupancy() + pq_count <= channel->pq_size())
                                   : (send_to_rq ? (channel->rq_occupancy() + rq_count <= channel->rq_size())
@@ -395,7 +395,7 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     const auto send_to_rq = (mshr_pkt.type_ == request_state::GETS || mshr_pkt.type_ == request_state::GETX || mshr_pkt.type_ == request_state::LOAD);
     const auto send_to_coh = (mshr_pkt.type_ == request_state::INV || mshr_pkt.type_ == request_state::Replacement);
     should_allocate_mshr |= mshr_pkt.response_requested;
-    auto* channel = idx_to_channel(mshr_pkt.to);
+    auto* channel = idx_to_random_upper_channel(mshr_pkt.to);
     success = success
               && ((send_to_pq ? (channel->add_pq(mshr_pkt))
                               : (send_to_rq ? (channel->add_rq(mshr_pkt))
@@ -547,7 +547,7 @@ long CACHE::cache_operate<2>()
             idx_to_component(resp.first.to));
       }
       for (auto& returned : mshr.first.reqs.front().to_return) {
-        LOG(" RETURNED:", idx_to_component(return_to_idx(returned)));
+        LOG(" RETURNED:", idx_to_component(lower_return_to_idx(returned)));
       }
     }
   }

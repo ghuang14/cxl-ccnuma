@@ -39,6 +39,19 @@ public:
 };
 } // namespace SingletonV2
 
+#define _name(node, name) (((name).find("node") == std::string::npos ? "node" + std::to_string(node) + "_" : "") + (name))
+#define _recv "[recv]"
+#define _send "[send]"
+#define _req "[req]"
+#define _resp "[resp]"
+#define _hit "[hit]"
+#define _miss "[miss]"
+#define _vaddress(packet, offset) ((packet).address.slice_upper((offset)))
+#define _paddress(packet) ((packet).address)
+#define _cache_state(state) (cache_block_state_names.at(champsim::to_underlying((state).state_)))
+#define _request_name(type) (request_state_names.at(champsim::to_underlying((type).type_)))
+#define _response_name(type) (response_state_names.at(champsim::to_underlying((type).type_)))
+
 // clang-format off
 #define LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 

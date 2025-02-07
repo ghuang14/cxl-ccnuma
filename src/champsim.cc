@@ -203,10 +203,10 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   auto* default_vmem = ptws.front().get().vmem;
   std::vector<std::shared_ptr<VirtualMemory>> sys_vmems;
   for (auto i = 0; i < nodes; i++) {
-    std::random_device rd;
-    std::mt19937_64 gen(rd());
-    std::uniform_int_distribution<uint64_t> dis;
-    auto randomization_seed = dis(gen);
+    // std::random_device rd;
+    // std::mt19937_64 gen(rd());
+    // std::uniform_int_distribution<uint64_t> dis;
+    // auto randomization_seed = dis(gen);
     auto vmem =
         std::make_shared<VirtualMemory>(default_vmem->pte_page_size, default_vmem->pt_levels, default_vmem->minor_fault_penalty, env.dram_view().at(i), 1);
     sys_vmems.push_back(vmem);
@@ -279,7 +279,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     auto pos = ptw.get().NAME.find("cpu");
     assert(pos != std::string::npos);
     auto cpu_id = std::stoi(ptw.get().NAME.substr(pos + 3, numcores_len));
-    LOG("init:", cpu_id, ptw.get().NAME, CACHE::component_to_idx(cpu_id, ptw.get().NAME));
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "PTW"), ptw.get().get_lower_level());
   }
 
@@ -287,20 +286,55 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     auto pos = cache.get().NAME.find("cpu");
     if (pos != std::string::npos) { // per core L1I/L1D/TLB/PTW
       auto cpu_id = std::stoi(cache.get().NAME.substr(pos + 3, numcores_len));
-      LOG("init:", cpu_id, cache.get().NAME, CACHE::component_to_idx(cpu_id, cache.get().NAME));
       CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, cache.get().NAME), cache.get().lower_level);
     } else if ((pos = cache.get().NAME.find("node")) != std::string::npos) { // per node DIR/LLC
       auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
-      LOG("init:", node_id, cache.get().NAME, CACHE::component_to_idx(node_id, cache.get().NAME));
       CACHE::init_channel_map(CACHE::component_to_idx(node_id, cache.get().NAME), cache.get().lower_level);
     }
   }
 
   for (auto& cpu : cpus) {
     auto cpu_id = cpu.get().cpu;
-    LOG("init:", cpu_id, CACHE::component_to_idx(cpu_id, "CPU_IBUS"), CACHE::component_to_idx(cpu_id, "CPU_DBUS"));
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_IBUS"), cpu.get().get_l1i_lower_level());
     CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_DBUS"), cpu.get().get_l1d_lower_level());
+  }
+
+  // Innitialize upper channel map
+  for (auto& dir : dirs) {
+    auto node_id = dir.second;
+    CACHE::init_upper_channel_map(CACHE::component_to_idx(node_id, "DRAM"), dir.first.get().lower_level);
+  }
+
+  for (auto& dir : dirs) {
+    for (auto& llc : llcs) {
+      if (llc.second == dir.second) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(dir.second, dir.first.get().name()), llc.first.get().lower_level);
+      }
+    }
+  }
+
+  for (auto& llc : llcs) {
+    for (auto& l1d : l1dcaches) {
+      if (llc.second == int(l1d.second / 2)) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l1d.first.get().lower_level);
+      }
+    }
+    for (auto& l1i : l1icaches) {
+      if (llc.second == int(l1i.second / 2)) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l1i.first.get().lower_level);
+      }
+    }
+  }
+
+  for (auto& cpu : cpus) {
+    auto cpu_id = cpu.get().cpu;
+    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1I"), cpu.get().get_l1i_lower_level());
+    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1D"), cpu.get().get_l1d_lower_level());
+  }
+
+  for (auto& ptw : ptws) {
+    auto cpu_id = std::stoi(ptw.get().NAME.substr(3, numcores_len));
+    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1D"), ptw.get().get_lower_level());
   }
 
   champsim::chrono::clock global_clock;
