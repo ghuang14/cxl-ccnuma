@@ -237,6 +237,7 @@ class NormalizedConfiguration:
         # Copy or trim cores as necessary to fill out the specified number of cores
         self.cores = duplicate_to_length(config_file.get('ooo_cpu', [{}]), config_file.get('num_cores', 1))
         self.nodes = [{'name': f'node{i}'} for i in range(config_file.get('num_nodes', 1))]
+        self.ccxs = [{'name': f'ccx{i}'} for i in range(config_file.get('num_ccxs', 1))]
 
         core_default = config_file.get('ooo_cpu', [{}])[-1]
         dib_default = config_file.get('DIB', {})
@@ -263,6 +264,12 @@ class NormalizedConfiguration:
             (extract_element(name, core, config_file) for core, name in itertools.product(self.cores, pinned_cache_names))
         )
 
+        # per ccx structure
+        l2cs=(util.combine_named(
+            (extract_element('L2C', ccx, config_file) for ccx in self.ccxs)
+        ))
+        self.caches.update(l2cs)
+        
         # per node structure
         llcs=(util.combine_named(
             (extract_element('LLC', node, config_file) for node in self.nodes)
@@ -272,10 +279,18 @@ class NormalizedConfiguration:
         dirs=(util.combine_named(
             (extract_element('DIR', node, config_file) for node in self.nodes)
         ))
+        # for node_id, dir in enumerate(dirs.values()):
+        #     dir['lower_level'] = f'node{node_id}_dram'
         self.caches.update(dirs)
 
         if verbose:
-            print('P: caches', list(self.caches.keys()))
+            print("parse_cache:", self.caches)
+        # if verbose:
+        #     print('P: LLCs', list(llcs.keys()))
+        # if verbose:
+        #     print('P: DIRs', list(dirs.keys()))
+        # if verbose:
+        #     print('P: L2Cs', list(l2cs.keys()))
 
         self.pmem = util.combine_named(
             (extract_element('dram', node, config_file) for node in self.nodes)
@@ -289,14 +304,8 @@ class NormalizedConfiguration:
         if verbose:
             print('P: ptws', list(self.ptws.keys()))
 
-        # Convert all core values to labels
-        self.cores = [
-            util.chain(*(
-                {n: cpu[n].get('name', f'{cpu["name"]}_{n}')}
-                for n in (*pinned_cache_names, 'PTW') if isinstance(cpu.get(n), dict)
-            ),
-            cpu
-        ) for cpu in self.cores]
+        if verbose:
+            print('P: cores', list(self.cores))
 
         # The name 'DRAM' is reserved for the physical memory
         self.caches = {k:v for k,v in self.caches.items() if k != 'dummy_DRAM'}
@@ -341,7 +350,7 @@ class NormalizedConfiguration:
             for cpu in self.cores:
                 print('D: core', cpu['name'], list(cpu.keys()))
             for cache in self.caches.values():
-                print('D: cache', cache['name'], list(cache.keys()))
+                print('D: cache', cache['name'], cache)
             for ptw in self.ptws.values():
                 print('D: ptw', ptw['name'], list(ptw.keys()))
             for dram in self.pmem.values():
@@ -373,24 +382,22 @@ class NormalizedConfiguration:
             { 'pte_page_size': int_or_prefixed_size("4kB"), 'num_levels': 5, 'minor_fault_penalty': 200, 'randomization': 1}
         )
 
-        # Give cores numeric indices and default cache names
+        # note: flexible cache settings here
         cores = [{'_index': i, **core_default_names(cpu)} for i,cpu in enumerate(self.cores)]
+        # add {'LLC':'node0_LLC', 'DIR':'node0_DIR', 'DRAM':'node0_dram'} to NUMA nodes
+        per_node_size = len(cores) / len(self.nodes)
+        cores = [{**core, **{n: f'node{int(cpu_id / per_node_size)}_{n}' for n in ('LLC', 'DIR')}} for cpu_id, core in enumerate(cores)]
+        cores = [{**core, **{n: f'node{int(cpu_id / per_node_size)}_dram' for n in ('DRAM',)}} for cpu_id, core in enumerate(cores)]
+        # add {'L2C':'ccx0_L2C', 'L2C':'ccx1_L2C', ...} to cores: ccx1&ccx2|ccx3&ccx4 as 2 NUMA nodes
+        per_ccx_size = per_node_size / len(self.ccxs)
+        cores = [{**core, **{n: f'ccx{int(cpu_id / per_ccx_size)}_{n}' for n in ('L2C',)}} for cpu_id, core in enumerate(cores)]
+        # print("core::3",cores)
 
         pmem = util.combine_named(self.pmem.values(), *map(defaults.dram_node_defaults, cores))
 
-        path_root_names = tuple(tuple(cpu[name] for cpu in cores) for name in ('L1I', 'L1D', 'ITLB', 'DTLB'))
-        # add 'node0_LLC', 'node0_DIR', 'node1_LLC', 'node1_DIR', ...
-        per_node_names = tuple(tuple(node['name']+'_'+name for node in self.nodes) for name in ('LLC', 'DIR'))
-        path_root_names = path_root_names + per_node_names
-        # print("path_root_names", path_root_names)
-        
-        # Replace default lower levels with per node names
-        for cache in self.caches.values():
-            if cache['name'] in tuple(itertools.chain(*per_node_names)):
-                if cache['name'].endswith('LLC'):
-                    cache['lower_level'] = cache['name'].replace('LLC', 'DIR')
-                elif cache['name'].endswith('DIR'):
-                    cache['lower_level'] = cache['name'].replace('DIR', 'dram')
+        path_root_names = tuple(tuple(cpu[name] for cpu in cores) for name in ('L1I', 'L1D', 'ITLB', 'DTLB', 'STLB', 'PTW', 'L2C', 'LLC', 'DIR')) 
+        path_root_names = tuple(tuple(set(name)) for name in path_root_names) # filter out same name
+        # print("path_root_names",path_root_names)
 
         # Instantiate any missing default caches
         caches = util.combine_named(self.caches.values(), *map(defaults.cache_core_defaults, cores))
@@ -411,14 +418,11 @@ class NormalizedConfiguration:
                 **module_parse(mod_name, prefetcher_context)
             }
 
-        tlb_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*path_root_names[2:4])))
-        # filter out DRAM/LLC/DIR from caches
+        tlb_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*path_root_names[2:5])))
         tlb_path = (dict(t) for t in {tuple(d.items()) for d in tlb_path})
 
-        # add per_core cache
         data_path = itertools.chain(*(util.iter_system(caches, name) for name in itertools.chain(*(path_root_names[:2]))))
-        # add per_node cache
-        data_path = itertools.chain(data_path, *(util.iter_system(caches, name) for name in itertools.chain(*(path_root_names[4:]))))
+        data_path = itertools.chain(data_path, *(util.iter_system(caches, name) for name in itertools.chain(*(path_root_names[5:]))))
         # deduplicate
         data_path = (dict(t) for t in {tuple(d.items()) for d in data_path})
 

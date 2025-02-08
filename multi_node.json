@@ -4,20 +4,9 @@
     "page_size": 4096,
     "heartbeat_frequency": 10000000,
     "num_cores": 4,
-    "num_nodes": 2,
+    "num_nodes": 1,
+    "num_ccxs": 2,
     "ooo_cpu": [
-        { "L1D": { "lower_level": "node0_LLC"},
-          "L1I": { "lower_level": "node0_LLC"},
-          "node0_LLC": { "lower_level": "node0_DIR"}},
-        { "L1D": { "lower_level": "node0_LLC"},
-          "L1I": { "lower_level": "node0_LLC"},
-          "node0_LLC": { "lower_level": "node0_DIR"}},
-        { "L1D": { "lower_level": "node1_LLC"},
-          "L1I": { "lower_level": "node1_LLC"},
-          "node1_LLC": { "lower_level": "node1_DIR"}},
-        { "L1D": { "lower_level": "node1_LLC"},
-          "L1I": { "lower_level": "node1_LLC"},
-          "node1_LLC": { "lower_level": "node1_DIR"}},
         {
             "frequency": 4000,
             "ifetch_buffer_size":64,
@@ -137,6 +126,22 @@
         "prefetcher": "no"
     },
 
+    "L2C": {
+        "sets": 1024,
+        "ways": 8,
+        "rq_size": 32,
+        "wq_size": 32,
+        "pq_size": 16,
+        "mshr_size": 32,
+        "latency": 10,
+        "max_tag_check": 1,
+        "max_fill": 1,
+        "prefetch_as_load": false,
+        "virtual_prefetch": false,
+        "prefetch_activate": "LOAD,PREFETCH",
+        "prefetcher": "no"
+    },
+
     "LLC": {
         "frequency": 4000,
         "sets": 2048,
@@ -152,8 +157,7 @@
         "virtual_prefetch": false,
         "prefetch_activate": "LOAD,PREFETCH",
         "prefetcher": "no",
-        "replacement": "lru",
-        "lower_level": "DIR"
+        "replacement": "lru"
     },
 
 

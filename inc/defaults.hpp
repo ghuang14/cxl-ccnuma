@@ -100,15 +100,15 @@ const auto default_l1d = champsim::cache_builder<champsim::cache_builder_module_
                              .set_wq_checks_full_addr()
                              .prefetch_activate(access_type::LOAD, access_type::PREFETCH);
 
-// const auto default_l2c = champsim::cache_builder<champsim::cache_builder_module_type_holder<no>, champsim::cache_builder_module_type_holder<lru>>{}
-//                              .sets_factor(512)
-//                              .ways(8)
-//                              .pq_size(16)
-//                              .offset_bits(champsim::data::bits{LOG2_BLOCK_SIZE})
-//                              .reset_prefetch_as_load()
-//                              .reset_virtual_prefetch()
-//                              .reset_wq_checks_full_addr()
-//                              .prefetch_activate(access_type::LOAD, access_type::PREFETCH);
+const auto default_l2c = champsim::cache_builder<champsim::cache_builder_module_type_holder<no>, champsim::cache_builder_module_type_holder<lru>>{}
+                             .sets_factor(512)
+                             .ways(8)
+                             .pq_size(16)
+                             .offset_bits(champsim::data::bits{LOG2_BLOCK_SIZE})
+                             .reset_prefetch_as_load()
+                             .reset_virtual_prefetch()
+                             .reset_wq_checks_full_addr()
+                             .prefetch_activate(access_type::LOAD, access_type::PREFETCH);
 
 const auto default_itlb = champsim::cache_builder<champsim::cache_builder_module_type_holder<no>, champsim::cache_builder_module_type_holder<lru>>{}
                               .sets_factor(16)
