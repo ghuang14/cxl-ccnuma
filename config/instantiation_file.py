@@ -360,7 +360,7 @@ def decorate_queues(caches, ptws, pmem):
 def get_queue_info(ul_pairs, decoration):
     return [decoration.get(ll) for ll,_ in ul_pairs]
 
-def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
+def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs, build_id):
     '''
     Generate the lines for a C++ file that instantiates a configuration.
     '''
@@ -474,7 +474,7 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
     yield ''
 
 
-def get_instantiation_header(num_cpus, env, build_id):
+def get_instantiation_header(num_cpus, num_ccxs, num_nodes, env, build_id):
     yield '#include "environment.h"'
     yield '#include "vmem.h"'
     yield '#include <forward_list>'
@@ -491,6 +491,8 @@ def get_instantiation_header(num_cpus, env, build_id):
 
         'public:',
         f'constexpr static std::size_t num_cpus = {num_cpus};',
+        f'constexpr static std::size_t num_ccxs = {num_ccxs};',
+        f'constexpr static std::size_t num_nodes = {num_nodes};',
         f'constexpr static std::size_t block_size = {env["block_size"]};',
         f'constexpr static std::size_t page_size = {env["page_size"]};',
 

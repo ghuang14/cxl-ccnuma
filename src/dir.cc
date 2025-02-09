@@ -164,7 +164,8 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
 {
 
   cpu = mshr.first.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   for (auto& resp : mshr.first.reqs.front().pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
@@ -261,7 +262,8 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
 {
 
   cpu = handle_pkt.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -341,7 +343,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
   }
 
   cpu = handle_pkt.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();

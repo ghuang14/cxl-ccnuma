@@ -237,7 +237,9 @@ class NormalizedConfiguration:
         # Copy or trim cores as necessary to fill out the specified number of cores
         self.cores = duplicate_to_length(config_file.get('ooo_cpu', [{}]), config_file.get('num_cores', 1))
         self.nodes = [{'name': f'node{i}'} for i in range(config_file.get('num_nodes', 1))]
+        self.num_nodes = len(self.nodes)
         self.ccxs = [{'name': f'ccx{i}'} for i in range(config_file.get('num_ccxs', 1))]
+        self.num_ccxs = len(self.ccxs)
 
         core_default = config_file.get('ooo_cpu', [{}])[-1]
         dib_default = config_file.get('DIB', {})
@@ -500,7 +502,9 @@ class NormalizedConfiguration:
             'caches': tuple(caches.values()),
             'ptws': tuple(ptws.values()),
             'pmem': tuple(pmem.values()),
-            'vmem': vmem
+            'vmem': vmem,
+            'num_nodes': self.num_nodes,
+            'num_ccxs': self.num_ccxs
         }
         module_info = {
             'repl': util.combine_named(*(c['_replacement_data'] for c in caches.values()), replacement_context.find_all()),

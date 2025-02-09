@@ -40,7 +40,7 @@ CACHE::CACHE(CACHE&& other)
 
       upper_levels(std::move(other.upper_levels)), lower_level(std::move(other.lower_level)), lower_translate(std::move(other.lower_translate)),
 
-      cpu(other.cpu), node(other.node), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE),
+      cpu(other.cpu), node(other.node), ccx(other.ccx), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE),
       PQ_SIZE(other.PQ_SIZE), HIT_LATENCY(other.HIT_LATENCY), FILL_LATENCY(other.FILL_LATENCY), OFFSET_BITS(other.OFFSET_BITS), block(std::move(other.block)),
       sharer_list(std::move(other.sharer_list)), MAX_TAG(other.MAX_TAG), MAX_FILL(other.MAX_FILL), prefetch_as_load(other.prefetch_as_load),
       match_offset_bits(other.match_offset_bits), virtual_prefetch(other.virtual_prefetch), pref_activate_mask(std::move(other.pref_activate_mask)),
@@ -65,6 +65,7 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
 
   this->cpu = other.cpu;
   this->node = other.node;
+  this->ccx = other.ccx;
   this->NAME = std::move(other.NAME);
   this->NUM_SET = other.NUM_SET;
   this->NUM_WAY = other.NUM_WAY;
@@ -209,7 +210,8 @@ std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<requ
 bool CACHE::handle_fill(const mshr_entry& fill_mshr)
 {
   cpu = fill_mshr.first.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   if (need_fill(fill_mshr)) {
     // LOAD/STORE miss
@@ -278,7 +280,8 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
 bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 {
   cpu = handle_pkt.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -373,7 +376,8 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
   }
 
   cpu = handle_pkt.cpu;
-  node = cpu / 2;
+  node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
 
   const bool is_replacement = (handle_pkt.req.type_ == request_state::Replacement);
   if (is_replacement && (lower_level->wq_occupancy() == lower_level->wq_size())) {
@@ -952,8 +956,14 @@ void CACHE::initialize()
 
   if (std::regex_search(NAME, match, re)) {
     cpu = std::stoi(match[1].str());
-    node = cpu / 2;
+    node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
+    ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
     return;
+  }
+  re = (R"(ccx(\d+))");
+  if (std::regex_search(NAME, match, re)) {
+    ccx = std::stoi(match[1].str());
+    node = ccx / static_cast<int>(NUM_CCXS);
   }
 
   re = (R"(node(\d+))");

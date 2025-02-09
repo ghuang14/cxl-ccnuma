@@ -28,6 +28,7 @@ elif [ $full_build -eq 2 ]; then
 fi
 
 if [ $config -eq 1 ]; then
+    rm -rf _configuration.mk absolute.options .csconfig
     ./config.sh multi_node.json &> output.log
 else
     ./config.sh multi_node.json

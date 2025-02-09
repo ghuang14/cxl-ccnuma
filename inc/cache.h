@@ -55,11 +55,11 @@
 #include "util/to_underlying.h" // for to_underlying
 #include "waitable.h"
 
-enum BaseComponent { LLC, DIR, DRAM, CPU_IBUS, CPU_DBUS, PTW, L1I, L1D, L2C, ITLB, DTLB, STLB, NUM_COMPONENTS };
+enum BaseComponent { LLC, DIR, DRAM, L2C, CPU_IBUS, CPU_DBUS, PTW, L1I, L1D, ITLB, DTLB, STLB, NUM_COMPONENTS };
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type_names{
-    "LLC"sv, "DIR"sv, "DRAM"sv, "CPU_IBUS"sv, "CPU_DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "L2C"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
+    "LLC"sv, "DIR"sv, "DRAM"sv, "L2C"sv, "CPU_IBUS"sv, "CPU_DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
 
 class CACHE : public champsim::operable
 {
@@ -218,6 +218,7 @@ public:
 
   uint32_t cpu = 0;
   uint32_t node = 0;
+  uint32_t ccx = 0;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
   uint32_t STORE_BUFFER_SIZE = 12; // note: skylake LFB size
@@ -713,12 +714,12 @@ inline uint32_t CACHE::component_to_idx(uint32_t id, std::string name)
   static std::unordered_map<std::string, uint32_t> component_map{{{"LLC", BaseComponent::LLC},
                                                                   {"DIR", BaseComponent::DIR},
                                                                   {"DRAM", BaseComponent::DRAM},
+                                                                  {"L2C", BaseComponent::L2C},
                                                                   {"CPU_IBUS", BaseComponent::CPU_IBUS},
                                                                   {"CPU_DBUS", BaseComponent::CPU_DBUS},
                                                                   {"PTW", BaseComponent::PTW},
                                                                   {"L1I", BaseComponent::L1I},
                                                                   {"L1D", BaseComponent::L1D},
-                                                                  {"L2C", BaseComponent::L2C},
                                                                   {"ITLB", BaseComponent::ITLB},
                                                                   {"DTLB", BaseComponent::DTLB},
                                                                   {"STLB", BaseComponent::STLB}}};
@@ -739,20 +740,22 @@ inline std::string CACHE::idx_to_component(uint32_t idx)
       {"LLC", BaseComponent::LLC},
       {"DIR", BaseComponent::DIR},
       {"DRAM", BaseComponent::DRAM},
+      {"L2C", BaseComponent::L2C},
       {"CPU_IBUS", BaseComponent::CPU_IBUS},
       {"CPU_DBUS", BaseComponent::CPU_DBUS},
       {"PTW", BaseComponent::PTW},
       {"L1I", BaseComponent::L1I},
       {"L1D", BaseComponent::L1D},
-      {"L2C", BaseComponent::L2C},
       {"ITLB", BaseComponent::ITLB},
       {"DTLB", BaseComponent::DTLB},
       {"STLB", BaseComponent::STLB},
   }};
   static constexpr uint32_t per_node_component = 3;
+  static constexpr uint32_t per_ccx_component = 1;
   uint32_t id = idx / static_cast<uint32_t>(component_type.size());
   uint32_t component = idx % static_cast<uint32_t>(component_type.size());
-  return ((component < per_node_component) ? "node" : "cpu") + std::to_string(id) + component_type.at(component).first;
+  return ((component < per_node_component) ? "node" : (component < per_node_component + per_ccx_component ? "ccx" : "cpu")) + std::to_string(id) + "_"
+         + component_type.at(component).first;
 }
 
 inline uint32_t CACHE::lower_return_to_idx(std::deque<response_type>* return_queue)

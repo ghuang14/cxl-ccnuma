@@ -329,9 +329,6 @@ template <>
 inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
 {
 
-  cpu = mshr.first.cpu;
-  node = cpu / 2;
-
   for (auto& resp : mshr.first.reqs.front().pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
     mshr.first.reqs.front().to_return[resp.second]->push_back(resp.first);
@@ -358,9 +355,21 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
     }
 
     // replacement finished
-    auto vic_mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(vic_way->first.address));
-    CHAMPSIM_ASSERT(vic_mshr == std::end(MSHR), "Error: another request to the victim cache line is on-going", vic_way->first.address,
-                    vic_way->first.pending_replacement);
+    auto vic_mshr = std::find_if(std::begin(MSHR), std::end(MSHR),
+                                 [matcher = matches_address(vic_way->first.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+    if (vic_mshr != std::end(MSHR) && vic_mshr->first.reqs.front().type_ == request_state::Replacement) {
+      LOG("Warn: another request to the victim cache line is on-going", vic_way->first.address.slice_upper(OFFSET_BITS), vic_way->first.address,
+          vic_way->first.pending_replacement, vic_mshr->first.address.slice_upper(OFFSET_BITS), vic_mshr->first.address,
+          cache_block_state_names.at(champsim::to_underlying(vic_mshr->second.state_)),
+          cache_block_state_names.at(champsim::to_underlying(vic_way->second.state_)), vic_way_idx);
+      for (auto& req : vic_mshr->first.reqs) {
+        LOG("Warn: another request to the victim cache line is on-going", req.address.slice_upper(OFFSET_BITS), req.address,
+            request_state_names.at(champsim::to_underlying(req.type_)), req.finalized, req.pending_resps.size());
+      }
+    }
+    CHAMPSIM_ASSERT(vic_way->second.state_ == STATE::I && vic_way->first.pending_replacement == 4
+                        && !(vic_mshr != std::end(MSHR) && vic_mshr->first.reqs.front().type_ == request_state::Replacement),
+                    "Error: another request to the victim cache line is on-going", vic_way->first.address, vic_way->first.pending_replacement);
     if (mshr.first.reqs.front().finalized) {
       // on-going req is finalized
       uint32_t metadata_thru = 0;
@@ -424,10 +433,6 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
 template <>
 inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt)
 {
-
-  cpu = handle_pkt.cpu;
-  node = cpu / 2;
-
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
   auto way =
@@ -529,9 +534,6 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt)
                handle_pkt.address, handle_pkt.v_address, request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)), handle_pkt.prefetch_from_this,
                current_time.time_since_epoch() / clock_period);
   }
-
-  cpu = handle_pkt.cpu;
-  node = cpu / 2;
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();

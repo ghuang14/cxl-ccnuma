@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <functional>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -190,19 +191,20 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
 // simulation entry point
 std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces)
 {
-  int nodes = 2; // nodes count, divide vmem(ptw,cpu)/dram according to this
+  int core_count = static_cast<int>(NUM_CPUS);
+  int node_count = static_cast<int>(NUM_NODES);        // nodes count, divide vmem(ptw,cpu)/dram according to this
+  int ccx_count_per_node = static_cast<int>(NUM_CCXS); // ccx count, divide caches according to this
+  [[maybe_unused]] auto per_node_cores = core_count / node_count;
+  [[maybe_unused]] auto per_ccx_cores = core_count / (ccx_count_per_node * node_count);
+  LOG("Printing System Configuration...", core_count, node_count, ccx_count_per_node);
   auto ptws = env.ptw_view();
   auto caches = env.cache_view();
   auto cpus = env.cpu_view();
+  assert(core_count == static_cast<int>(cpus.size()));
 
-  auto default_drams = env.dram_view();
-  // std::vector<MEMORY_CONTROLLER> sys_drams;
-  // for (auto i = 0; i < nodes; i++) {
-  //   sys_drams.emplace_back(default_dram, static_cast<uint32_t>(i));
-  // }
   auto* default_vmem = ptws.front().get().vmem;
   std::vector<std::shared_ptr<VirtualMemory>> sys_vmems;
-  for (auto i = 0; i < nodes; i++) {
+  for (auto i = 0; i < node_count; i++) {
     // std::random_device rd;
     // std::mt19937_64 gen(rd());
     // std::uniform_int_distribution<uint64_t> dis;
@@ -212,10 +214,12 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     sys_vmems.push_back(vmem);
   }
 
-  auto numcores_len = std::to_string(cpus.size()).length();
-  auto numnodes_len = std::to_string(nodes).length();
+  auto numcores_len = std::to_string(core_count).length();
+  auto numnodes_len = std::to_string(node_count).length();
+  auto numccxs_len = std::to_string(ccx_count_per_node).length();
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1dcaches = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1icaches = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l2caches{};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> llcs = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> dirs = {};
   for (auto cache : caches) {
@@ -226,28 +230,36 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
         l1icaches.emplace_back(cache, cpu_id);
       } else if (cache.get().NAME.find("L1D") != std::string::npos) {
         l1dcaches.emplace_back(cache, cpu_id);
+      } else if (cache.get().name().find("L2C") != std::string::npos) {
+        l2caches.emplace_back(cache, cpu_id);
       }
-    } else { // DIR/LLC
-      pos = cache.get().NAME.find("node");
+    } else if ((pos = cache.get().name().find("node")) != std::string::npos) { // DIR/LLC
+      auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
+      if (cache.get().NAME.find("DIR") != std::string::npos) {
+        dirs.emplace_back(cache, node_id);
+      } else if (cache.get().NAME.find("LLC") != std::string::npos) {
+        llcs.emplace_back(cache, node_id);
+      }
+    } else { // per ccx
+      pos = cache.get().NAME.find("ccx");
       if (pos != std::string::npos) {
-        auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
-        if (cache.get().NAME.find("DIR") != std::string::npos) {
-          dirs.emplace_back(cache, node_id);
-        } else if (cache.get().NAME.find("LLC") != std::string::npos) {
-          llcs.emplace_back(cache, node_id);
+        auto ccx_id = std::stoi(cache.get().name().substr(pos + 3, numccxs_len));
+        if (cache.get().NAME.find("L2C") != std::string::npos) {
+          l2caches.emplace_back(cache, ccx_id);
         }
       }
-      // default DIR and LLC
+      // default components
     }
   }
 
   std::sort(std::begin(l1dcaches), std::end(l1dcaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(l1icaches), std::end(l1icaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(l2caches), std::end(l2caches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(llcs), std::end(llcs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(dirs), std::end(dirs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
 
-  for (size_t i = 0; i < cpus.size(); i++) {
-    ptws[i].get().vmem = sys_vmems[i / nodes].get();
+  for (auto i = 0; i < core_count; i++) {
+    ptws[i].get().vmem = sys_vmems[i / per_node_cores].get();
   }
   // for (auto i = 0; i < nodes; i++) {
   //   sys_vmems[i].get()->set_dram(&(env.dram_view().at(i).get()));
@@ -290,6 +302,9 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     } else if ((pos = cache.get().NAME.find("node")) != std::string::npos) { // per node DIR/LLC
       auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
       CACHE::init_channel_map(CACHE::component_to_idx(node_id, cache.get().NAME), cache.get().lower_level);
+    } else if ((pos = cache.get().NAME.find("ccx")) != std::string::npos) { // per ccx L2C
+      auto ccx_id = std::stoi(cache.get().NAME.substr(pos + 3, numccxs_len));
+      CACHE::init_channel_map(CACHE::component_to_idx(ccx_id, cache.get().NAME), cache.get().lower_level);
     }
   }
 
@@ -314,14 +329,22 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   }
 
   for (auto& llc : llcs) {
+    for (auto& l2c : l2caches) {
+      if (llc.second == l2c.second / ccx_count_per_node) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l2c.first.get().lower_level);
+      }
+    }
+  }
+
+  for (auto& l2c : l2caches) {
     for (auto& l1d : l1dcaches) {
-      if (llc.second == int(l1d.second / 2)) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l1d.first.get().lower_level);
+      if (l2c.second == l1d.second / per_ccx_cores) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(l2c.second, l2c.first.get().name()), l1d.first.get().lower_level);
       }
     }
     for (auto& l1i : l1icaches) {
-      if (llc.second == int(l1i.second / 2)) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l1i.first.get().lower_level);
+      if (l2c.second == l1i.second / per_ccx_cores) {
+        CACHE::init_upper_channel_map(CACHE::component_to_idx(l2c.second, l2c.first.get().name()), l1i.first.get().lower_level);
       }
     }
   }
