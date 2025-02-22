@@ -177,7 +177,7 @@ long DRAM_CHANNEL::finish_dbus_request()
     response.from = CACHE::component_to_idx(node, "DRAM");
     for (auto* ret : active_request->pkt->value().to_return) {
       response.to = CACHE::lower_return_to_idx(ret);
-      LOG("response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
+      LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           CACHE::idx_to_component(response.from), CACHE::idx_to_component(response.to));
       ret->push_back(response);
     }

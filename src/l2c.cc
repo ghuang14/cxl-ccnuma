@@ -63,19 +63,72 @@ void CACHE::mshr_and_forward_packet<2>(const CACHE::response_type& resp_pkt, std
   ret_pkt.v_address = mshr->first.v_address;
 
   switch (resp_pkt.type_) {
+  case response_state::DATA_EXCLUSIVE: {
+    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
+                                                  current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
+    ret_pkt.type_ = response_state::DATA_EXCLUSIVE;
+    assert(mshr->first.reqs.front().to_return.size() == 1);
+    mshr->first.reqs.front().pending_resps.emplace_back(ret_pkt, 0);
+    ret_pkt.type_ = response_state::EXCLUSIVE_UNBLOCK;
+    ret_pkt.to = resp_pkt.from;
+    mshr->first.reqs.front().to_return.push_back(idx_to_lower_return(ret_pkt.to));
+    mshr->first.reqs.front().pending_resps.emplace_back(ret_pkt, mshr->first.reqs.front().to_return.size() - 1);
+    break;
+  }
+  case response_state::EXCLUSIVE_UNBLOCK: {
+    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
+    mshr->first.tofill_sharers.clear();
+    mshr->first.tofill_sharers.insert(resp_pkt.from);
+    LOG("Add sharer:", _name(node, NAME), _vaddress(resp_pkt, OFFSET_BITS), _paddress(resp_pkt), mshr->first.tofill_sharers.size(),
+        idx_to_component(resp_pkt.from));
+    mshr->first.tofill_owner = resp_pkt.from;
+    mshr->second.state_ = STATE::M;
+    should_finalized = true;
+    break;
+  }
   case response_state::DATA:
-  case response_state::DATA_EXCLUSIVE:
   default:
     LOG("Warn: unexpected response type:", response_state_names.at(champsim::to_underlying(resp_pkt.type_)));
   }
+  // case respo
   mshr->first.reqs.front().finalized = should_finalized;
 }
 
 template <>
 bool CACHE::should_redirect<2>(const CACHE::tag_lookup_type& handle_pkt, CACHE::STATE state) const
 {
-  [[maybe_unused]] auto req_state = handle_pkt.req.type_;
+  assert(handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE
+         || handle_pkt.req.type_ == request_state::Replacement || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::INV
+         || handle_pkt.req.type_ == request_state::Fwd_GETS || handle_pkt.req.type_ == request_state::Fwd_GETX);
   switch (state.state_) {
+  case STATE::MM: { // GETS GETX UPGRADE (PUTX) INV Fwd_GETS Fwd_GETX
+    return !(handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE
+             || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::INV || handle_pkt.req.type_ == request_state::Fwd_GETS
+             || handle_pkt.req.type_ == request_state::Fwd_GETX);
+  }
+  case STATE::MS: { // GETS PUTX Fwd_GETS
+    return !(handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::Fwd_GETS);
+  }
+  case STATE::EE: { // GETS GETX UPGRADE (PUTX) INV Fwd_GETS Fwd_GETX
+    return !(handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE
+             || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::INV || handle_pkt.req.type_ == request_state::Fwd_GETS
+             || handle_pkt.req.type_ == request_state::Fwd_GETX);
+  }
+  case STATE::ES: { // GETS PUTX Fwd_GETS
+    return !(handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::Fwd_GETS);
+  }
+  case STATE::SS: { // GETS (PUTX) INV Fwd_GETS (Fwd_GETX)
+    return handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE || handle_pkt.req.type_ == request_state::Replacement;
+  }
+  case STATE::S: { // GETS PUTX Fwd_GETS
+    return handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE || handle_pkt.req.type_ == request_state::Replacement
+           || handle_pkt.req.type_ == request_state::INV || handle_pkt.req.type_ == request_state::Fwd_GETX;
+  }
+  case STATE::M: { // PUTX
+    return handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::UPGRADE
+           || handle_pkt.req.type_ == request_state::Replacement || handle_pkt.req.type_ == request_state::INV
+           || handle_pkt.req.type_ == request_state::Fwd_GETS || handle_pkt.req.type_ == request_state::Fwd_GETX;
+  }
   default:
     return false;
   }
@@ -112,6 +165,83 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
 
   switch (state.state_) {
+  case STATE::I: {
+    switch (handle_pkt.req.type_) {
+    case request_state::GETS: {
+      to_allocate.second.state_ = STATE::S;
+      fwd_pkt.type_ = request_type::GETS;
+      fwd_pkts.push_back(fwd_pkt);
+      break;
+    }
+    case request_state::GETX:
+    case request_state::UPGRADE: {
+      to_allocate.second.state_ = STATE::M;
+      fwd_pkt.type_ = request_type::GETX;
+      fwd_pkts.push_back(fwd_pkt);
+      break;
+    }
+    case request_state::INV: {
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::ACK;
+      resp_pkt.ack = -1;
+      resp_pkt.from = component_to_idx(ccx, NAME);
+      resp_pkt.to = handle_pkt.from;
+      to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, 0);
+      to_allocate.second.state_ = STATE::I;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
+      break;
+    }
+    case request_state::Fwd_GETS: {
+      auto [cur_set_begin, cur_set_end] = get_set_span(handle_pkt.address);
+      auto way = std::find_if(cur_set_begin, cur_set_end,
+                              [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+      assert(way != cur_set_end && way->first.pending_replacement == 2); // replacement on-going and receive an non-blocking fwd request
+      assert(handle_pkt.req.response_requested);
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::DATA;
+      resp_pkt.from = handle_pkt.to;
+      resp_pkt.to = handle_pkt.from;
+      handle_pkt.req.to_return.front()->push_back(resp_pkt);
+      way->second.state_ = STATE::S;
+      break;
+    }
+    case request_state::Fwd_GETX:
+    case request_state::Replacement:
+    case request_state::PUTX:
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+    }
+    break;
+  }
+  case STATE::S: {
+    switch (handle_pkt.req.type_) {
+    case request_state::GETX:
+    case request_state::UPGRADE: {
+      to_allocate.second.state_ = STATE::M;
+      fwd_pkt.type_ = request_type::UPGRADE;
+      fwd_pkts.push_back(fwd_pkt);
+      break;
+    }
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+    }
+    break;
+  }
+  case STATE::SS: {
+    switch (handle_pkt.req.type_) {
+    case request_state::GETX:
+    case request_state::UPGRADE: {
+      to_allocate.second.state_ = STATE::M;
+      fwd_pkt.type_ = request_type::UPGRADE;
+      fwd_pkts.push_back(fwd_pkt);
+      break;
+    }
+    default:
+      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+    }
+    break;
+  }
   default:
     LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(to_allocate.second.state_)));
   }
@@ -301,18 +431,188 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
         _cache_state(way->second), _request_name(handle_pkt.req));
     sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
-    switch (handle_pkt.req.type_) {
-    case request_state::GETS: {
-      for (auto* ret : handle_pkt.to_return) {
-        response.from = component_to_idx(cpu, NAME);
-        response.to = handle_pkt.from;
-        response.type_ = response_state::None;
-        ret->push_back(response);
+    response.from = handle_pkt.to;
+    response.to = handle_pkt.from;
+    switch (way->second.state_) {
+    case STATE::MM: { // GETS GETX UPGRADE (PUTX) INV Fwd_GETS Fwd_GETX
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS:
+      case request_state::GETX:
+      case request_state::UPGRADE: {
+        response.type_ = response_state::DATA_EXCLUSIVE;
+        way->second.state_ = STATE::M;
+        break;
+      }
+      case request_state::INV: {
+        response.type_ = response_state::ACK;
+        way->second.state_ = STATE::I;
+        way->first.sharers.clear();
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.type_ = response_state::DATA;
+        way->second.state_ = STATE::SS;
+        break;
+      }
+      case request_state::Fwd_GETX: {
+        response.type_ = response_state::DATA;
+        way->second.state_ = STATE::I;
+        way->first.sharers.clear();
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
       }
       break;
     }
+
+    case STATE::MS: { // GETS PUTX Fwd_GETS
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS: {
+        response.type_ = response_state::DATA;
+        way->first.sharers.insert(handle_pkt.from);
+        break;
+      }
+      case request_state::PUTX: {
+        response.type_ = response_state::WB_ACK;
+        CHAMPSIM_ASSERT(way->first.sharers.find(handle_pkt.from) != way->first.sharers.end(), "Error: L2 sharer stale:", idx_to_component(handle_pkt.from),
+                        idx_to_component(handle_pkt.to));
+        way->first.sharers.erase(handle_pkt.from);
+        if (way->first.sharers.empty()) {
+          way->second.state_ = STATE::MM;
+        }
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.type_ = response_state::DATA;
+        response.data = way->first.data;
+        way->second.state_ = STATE::S;
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      }
+      break;
+    }
+    case STATE::EE: { // GETS GETX UPGRADE (PUTX) INV Fwd_GETS Fwd_GETX
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS:
+      case request_state::GETX:
+      case request_state::UPGRADE: {
+        response.type_ = response_state::DATA_EXCLUSIVE;
+        way->second.state_ = STATE::M;
+        break;
+      }
+      case request_state::INV: {
+        response.type_ = response_state::ACK;
+        way->second.state_ = STATE::I;
+        way->first.sharers.clear();
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.type_ = response_state::DATA;
+        way->second.state_ = STATE::SS;
+        break;
+      }
+      case request_state::Fwd_GETX: {
+        response.type_ = response_state::DATA;
+        way->second.state_ = STATE::I;
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      }
+      break;
+    }
+    case STATE::ES: { // GETS PUTX Fwd_GETS
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS: {
+        response.type_ = response_state::DATA;
+        way->first.sharers.insert(handle_pkt.from);
+        break;
+      }
+      case request_state::PUTX: {
+        response.type_ = response_state::WB_ACK;
+        way->first.sharers.erase(handle_pkt.from);
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.type_ = response_state::DATA;
+        way->second.state_ = STATE::S;
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      }
+      break;
+    }
+    case STATE::SS: { // GETS (PUTX) INV Fwd_GETS (Fwd_GETX)
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS: {
+        response.type_ = response_state::DATA;
+        way->first.sharers.insert(handle_pkt.from);
+        way->second.state_ = STATE::S;
+        break;
+      }
+      case request_state::INV: {
+        response.type_ = response_state::ACK;
+        way->first.sharers.clear();
+        way->second.state_ = STATE::I;
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.type_ = response_state::DATA;
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      }
+      break;
+    }
+    case STATE::S: { // GETS PUTX Fwd_GETS
+      switch (handle_pkt.req.type_) {
+      case request_state::GETS: {
+        response.type_ = response_state::DATA;
+        response.data = way->first.data;
+        assert(way != set_end);
+        way->first.sharers.insert(handle_pkt.from);
+        break;
+      }
+      case request_state::PUTX: {
+        CHAMPSIM_ASSERT(way->first.sharers.find(handle_pkt.from) != way->first.sharers.end(), "Error: L2 sharer stale:", idx_to_component(handle_pkt.from),
+                        idx_to_component(handle_pkt.to));
+        way->first.sharers.erase(handle_pkt.from);
+        response.type_ = response_type::WB_ACK;
+        if (way->first.sharers.empty()) {
+          way->second.state_ = STATE::SS;
+        }
+        break;
+      }
+      case request_state::Fwd_GETS: {
+        response.data = way->first.data;
+        response.type_ = response_state::DATA;
+        break;
+      }
+      default:
+        LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      }
+      break;
+    }
+    case STATE::M: { // PUTX
+                     // we switch it to MM instead of EE anyway because we don't have a dirty bit check
+      assert(handle_pkt.req.type_ == request_state::PUTX);
+      response.type_ = response_state::WB_ACK;
+      way->first.owner = handle_pkt.to;
+      way->first.sharers.clear();
+      way->second.state_ = STATE::MM;
+      break;
+    }
     default:
-      LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
+      LOG("Warn: unexpected state:", cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
+    }
+
+    for (auto* ret : handle_pkt.to_return) {
+      ret->push_back(response);
     }
 
     way->first.dirty |= (handle_pkt.req.type_ == request_state::WRITE);
@@ -348,41 +648,76 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
       }
     }
 
-    auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<2>(handle_pkt, mshr->second);
+    auto [cur_set_begin, cur_set_end] = get_set_span(handle_pkt.address);
+    auto way = std::find_if(cur_set_begin, cur_set_end,
+                            [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+    const auto higher_req = !should_block(mshr->first.reqs.front().type_) && should_block(handle_pkt.req.type_);
+    assert(!(should_block(handle_pkt.req.type_) && should_block(mshr->first.reqs.front().type_)));
+    assert(!higher_req || (higher_req && way != cur_set_end));
+    auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<2>(handle_pkt, higher_req ? way->second : champsim::cache_block_state{STATE::P});
 
     // COLLECT STATS
     sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.reqs.front().type_), to_allocate.first.cpu});
 
     // note: the STATE of the MSHR entry is the upcoming state of this cache line after the mshr's request_group is done
-    *mshr = mshr_type::merge<2>(*mshr, to_allocate);
-    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
-        _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]", _request_name(mshr->first.reqs.front()),
-        "[req-count]", mshr_pkts.size());
-    return true;
-  }
-
-  auto [set_begin, set_end] = get_set_span(handle_pkt.address);
-  auto way =
-      std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
-  const auto pending_replacement = way != set_end && way->first.pending_replacement != 0;
-  if (pending_replacement) {
-    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :4)
-    CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
-    // Handle this packet first
-    if (handle_pkt.req.type_ == request_state::INV) {
-      // no valid cache line or the cache line is in replacement state:1
-      if (way != set_end) {
-        // later recycle the INV request
-        assert(way->first.pending_replacement == 1);
+    if (higher_req) {
+      // need to handle some unblocking requests from lower level cache
+      auto [can_proceed, dispatch_pkts] = dispatch_request(mshr_pkts, (!prefetch_as_load && handle_pkt.req.type_ == request_state::PREFETCH));
+      if (!can_proceed) {
         return false;
       }
-      // send INV_ACK as normal response
+
+      // merge into current mshr, here we directly finalize the mshr
+      LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+          _cache_state(way->second), "[to]", _cache_state(to_allocate.second), "[priority]", _request_name(to_allocate.first.reqs.front()), "[current-req]",
+          _request_name(mshr->first.reqs.front()), "[resp-count]", to_allocate.first.reqs.front().pending_resps.size());
+      if (to_allocate.first.reqs.front().finalized) {
+        for (auto& resp : to_allocate.first.reqs.front().pending_resps) {
+          assert(to_allocate.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
+          to_allocate.first.reqs.front().to_return[resp.second]->push_back(resp.first);
+          CHAMPSIM_ASSERT((lower_return_to_idx(to_allocate.first.reqs.front().to_return[resp.second])) == (resp.first.to),
+                          "Error: response packet is sent to wrong component", idx_to_component(resp.first.to),
+                          lower_return_to_idx(to_allocate.first.reqs.front().to_return[resp.second]));
+          LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), "[to]", idx_to_component(resp.first.to),
+              _response_name(resp.first));
+        }
+        to_allocate.first.reqs.front().pending_resps.clear();
+        way->second.state_ = to_allocate.second.state_;
+        way->first.sharers = to_allocate.first.tofill_sharers;
+        way->first.owner = to_allocate.first.tofill_owner;
+      } else {
+        // merge into current mshr
+        const auto base_size = mshr->first.reqs.front().pending_resps.size();
+        for (const auto& resp : to_allocate.first.reqs.front().pending_resps) {
+          mshr->first.reqs.front().pending_resps.emplace_back(resp.first, resp.second + base_size);
+        }
+        for (auto* returned : to_allocate.first.reqs.front().to_return) {
+          mshr->first.reqs.front().to_return.push_back(returned);
+        }
+      }
+    } else {
+      LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+          _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]", _request_name(mshr->first.reqs.front()),
+          "[req-count]", mshr_pkts.size());
+      *mshr = mshr_type::merge<2>(*mshr, to_allocate);
     }
+    return true;
   }
 
   if (MSHR.size() == MSHR_SIZE) {
     return false;
   }
+
+  auto [set_begin, set_end] = get_set_span(handle_pkt.address);
+  auto way = set_end;
+  if (handle_pkt.req.type_ != request_state::Replacement) {
+    way =
+        std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+  } else {
+    way = std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return matcher(x); });
+    assert(way != set_end && way->first.pending_replacement == 1); // probably we have cache line with the same addr and both in state::I
+  }
+
   auto cur_state = (way == set_end) ? champsim::cache_block_state{STATE::I} : way->second;
   // decide if we should replace a cache line and initiate mshr entry and forward requests
   auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<2>(handle_pkt, cur_state);
@@ -450,11 +785,12 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     // This is a coherence request that already occupies a cache line (e.g. GETX for S, Replacement for M)
   }
 
+  // Update way state here after calculate can_proceed based on mshr_pkts
   if (handle_pkt.req.type_ == request_type::Replacement) {
     CHAMPSIM_ASSERT(way->first.pending_replacement == 1, mshr_pkts.size(), way->first.pending_replacement, way->first.address, handle_pkt.address,
                     cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
     assert(way != set_end);
-    if (way->second.state_ == STATE::S) {
+    if (way->second.state_ == STATE::S || way->second.state_ == STATE::I) {
       assert(mshr_pkts.empty());
       way->first.pending_replacement = 3;
     } else {

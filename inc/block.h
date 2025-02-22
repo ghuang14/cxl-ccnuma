@@ -52,6 +52,11 @@ public:
     // add mesi_two_level L2 cache
     MT,
     SS,
+    // add mesi_three_level l2 cache
+    EE,
+    ES,
+    MS,
+    MM,
     // pending
     P,
     // debug
@@ -63,6 +68,6 @@ public:
 
 using namespace std::literals::string_view_literals;
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::cache_block_state::NUM_TYPES)> cache_block_state_names{
-    "I"sv, "S"sv, "E"sv, "M"sv, "MT"sv, "SS"sv, "P"sv};
+    "I"sv, "S"sv, "E"sv, "M"sv, "MT"sv, "SS"sv, "EE"sv, "ES"sv, "MS"sv, "MM"sv, "P"sv};
 
 #endif

@@ -154,6 +154,7 @@ bool CACHE::should_redirect<1>(const CACHE::tag_lookup_type& handle_pkt, CACHE::
   return false;
 }
 
+// note: this is supposed to handle request when there is no on-going request now or merge current request into next request. NOT handling prioritized requests
 template <>
 std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type& handle_pkt, STATE state)
 {
@@ -191,12 +192,32 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
       fwd_pkt.type_ = request_state::GETS;
       fwd_pkts.push_back(fwd_pkt);
       to_allocate.second.state_ = STATE::S;
+      to_allocate.first.waiting_lower_resp = true;
       break;
     }
     case request_state::WRITE: {
       fwd_pkt.type_ = request_state::GETX;
       fwd_pkts.push_back(fwd_pkt);
       to_allocate.second.state_ = STATE::M;
+      to_allocate.first.waiting_lower_resp = true;
+      break;
+    }
+    case request_state::Replacement: {
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
+      break;
+    }
+    case request_state::INV: {
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::ACK;
+      resp_pkt.ack = -1;
+      resp_pkt.from = handle_pkt.to;
+      resp_pkt.to = handle_pkt.from;
+      to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, 0);
+      assert(to_allocate.first.reqs.front().to_return.size() == 1 && to_allocate.first.reqs.front().response_requested);
+      to_allocate.second.state_ = STATE::I;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
       break;
     }
     default:
@@ -218,6 +239,19 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
       to_allocate.first.reqs.front().finalized = true;
       break;
     }
+    case request_state::INV: {
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::ACK;
+      resp_pkt.ack = -1;
+      resp_pkt.from = handle_pkt.to;
+      resp_pkt.to = handle_pkt.from;
+      to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, 0);
+      assert(to_allocate.first.reqs.front().to_return.size() == 1 && to_allocate.first.reqs.front().response_requested);
+      to_allocate.second.state_ = STATE::I;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
+      break;
+    }
     default:
       LOG("Warn: unexpected request type from cpu", handle_pkt.cpu, ":", handle_pkt.address,
           request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
@@ -227,30 +261,45 @@ std::pair<CACHE::mshr_entry, std::vector<CACHE::request_type>> CACHE::mshr_and_f
   case STATE::E:
   case STATE::M: {
     switch (handle_pkt.req.type_) {
+    case request_state::Replacement: {
+      fwd_pkt.type_ = request_state::PUTX;
+      fwd_pkts.push_back(fwd_pkt);
+      break;
+    }
     case request_state::INV: {
       // cannot be another normal request on-going or replacement in state:2/3
       response_type resp_pkt{fwd_pkt};
-      resp_pkt.type_ = response_state::ACK;
-      resp_pkt.ack = -1;
+      resp_pkt.type_ = (state.state_ == STATE::M) ? response_state::DATA : response_state::ACK;
+      resp_pkt.ack = (state.state_ == STATE::M) ? 0 : -1;
       resp_pkt.from = handle_pkt.to;
       resp_pkt.to = handle_pkt.from;
-      to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, 0);
       to_allocate.second.state_ = STATE::I;
-      if (state.state_ == STATE::M) {
-        resp_pkt.type_ = response_state::DATA;
-        resp_pkt.ack = 0;
-        resp_pkt.from = handle_pkt.to;
-        resp_pkt.to = component_to_idx(ccx, "L2C");
-        to_allocate.first.reqs.front().to_return.push_back(idx_to_lower_return(resp_pkt.to));
-        to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, to_allocate.first.reqs.front().to_return.size() - 1);
-      }
+      to_allocate.first.reqs.front().pending_resps.emplace_back(resp_pkt, 0);
+      assert(to_allocate.first.reqs.front().to_return.size() == 1 && to_allocate.first.reqs.front().response_requested);
       to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
       to_allocate.first.reqs.front().finalized = true;
       break;
     }
-    case request_state::Replacement: {
-      fwd_pkt.type_ = request_state::PUTX;
-      fwd_pkts.push_back(fwd_pkt);
+    case request_state::Fwd_GETS: {
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::DATA;
+      resp_pkt.from = handle_pkt.to;
+      resp_pkt.to = handle_pkt.from;
+      handle_pkt.req.to_return.front()->push_back(resp_pkt);
+      to_allocate.second.state_ = STATE::S;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
+      break;
+    }
+    case request_state::Fwd_GETX: {
+      response_type resp_pkt{fwd_pkt};
+      resp_pkt.type_ = response_state::DATA;
+      resp_pkt.from = handle_pkt.to;
+      resp_pkt.to = handle_pkt.from;
+      handle_pkt.req.to_return.front()->push_back(resp_pkt);
+      to_allocate.second.state_ = STATE::I;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.reqs.front().finalized = true;
       break;
     }
     default:
@@ -545,41 +594,62 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
       }
     }
 
-    auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<1>(handle_pkt, mshr->second);
+    auto [cur_set_begin, cur_set_end] = get_set_span(handle_pkt.address);
+    auto way = std::find_if(cur_set_begin, cur_set_end,
+                            [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+    const auto higher_req = !should_block(mshr->first.reqs.front().type_) && should_block(handle_pkt.req.type_);
+    assert(!(should_block(handle_pkt.req.type_) && should_block(mshr->first.reqs.front().type_)));
+    assert(!higher_req || (higher_req && way != cur_set_end));
+    auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<1>(handle_pkt, higher_req ? way->second : champsim::cache_block_state{STATE::P});
 
     // COLLECT STATS
     sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.reqs.front().type_), to_allocate.first.cpu});
 
     // note: the STATE of the MSHR entry is the upcoming state of this cache line after the mshr's request_group is done
-    *mshr = mshr_type::merge<1>(*mshr, to_allocate);
-    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
-        _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]", _request_name(mshr->first.reqs.front()),
-        "[req-count]", mshr_pkts.size());
-    return true;
-  }
-
-  auto [set_begin, set_end] = get_set_span(handle_pkt.address);
-  auto way =
-      std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
-  const auto pending_replacement = way != set_end && way->first.pending_replacement != 0;
-  if (pending_replacement) {
-    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :4)
-    CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
-    // Handle this packet first
-    if (handle_pkt.req.type_ == request_state::INV) {
-      // no valid cache line or the cache line is in replacement state:1
-      if (way != set_end) {
-        // later recycle the INV request
-        assert(way->first.pending_replacement == 1);
-        return false;
+    if (higher_req) {
+      // need to handle some unblocking requests from lower level cache
+      assert(to_allocate.first.reqs.front().finalized); // l1 cache should not have any pending states for unblocking requests
+      assert(mshr_pkts.size() == 0);                    // l1 cache should not forward any requests
+      const auto can_proceed = true;
+      assert(can_proceed);
+      // merge into current mshr, here we directly finalize the mshr
+      LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+          _cache_state(way->second), "[to]", _cache_state(to_allocate.second), "[priority]", _request_name(to_allocate.first.reqs.front()), "[current-req]",
+          _request_name(mshr->first.reqs.front()), "[resp-count]", to_allocate.first.reqs.front().pending_resps.size());
+      for (auto& resp : to_allocate.first.reqs.front().pending_resps) {
+        assert(to_allocate.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
+        to_allocate.first.reqs.front().to_return[resp.second]->push_back(resp.first);
+        CHAMPSIM_ASSERT((lower_return_to_idx(to_allocate.first.reqs.front().to_return[resp.second])) == (resp.first.to),
+                        "Error: response packet is sent to wrong component", idx_to_component(resp.first.to),
+                        lower_return_to_idx(to_allocate.first.reqs.front().to_return[resp.second]));
+        LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), "[to]", idx_to_component(resp.first.to),
+            _response_name(resp.first));
       }
-      // send INV_ACK as normal response
+      to_allocate.first.reqs.front().pending_resps.clear();
+      way->second.state_ = to_allocate.second.state_;
+    } else {
+      LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
+          _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]", _request_name(mshr->first.reqs.front()),
+          "[req-count]", mshr_pkts.size());
+      *mshr = mshr_type::merge<1>(*mshr, to_allocate);
     }
+    return true;
   }
 
   if (MSHR.size() == MSHR_SIZE) {
     return false;
   }
+
+  auto [set_begin, set_end] = get_set_span(handle_pkt.address);
+  auto way = set_end;
+  if (handle_pkt.req.type_ != request_state::Replacement) {
+    way =
+        std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+  } else {
+    way = std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return matcher(x); });
+    assert(way != set_end && way->first.pending_replacement == 1); // probably we have cache line with the same addr and both in state::I
+  }
+
   auto cur_state = (way == set_end) ? champsim::cache_block_state{STATE::I} : way->second;
   // decide if we should replace a cache line and initiate mshr entry and forward requests
   auto [to_allocate, mshr_pkts] = mshr_and_forward_packet<1>(handle_pkt, cur_state);
@@ -647,11 +717,12 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt)
     // This is a coherence request that already occupies a cache line (e.g. GETX for S, Replacement for M)
   }
 
+  // Update way state here after calculate can_proceed based on mshr_pkts
   if (handle_pkt.req.type_ == request_type::Replacement) {
     CHAMPSIM_ASSERT(way->first.pending_replacement == 1, mshr_pkts.size(), way->first.pending_replacement, way->first.address, handle_pkt.address,
                     cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
     assert(way != set_end);
-    if (way->second.state_ == STATE::S) {
+    if (way->second.state_ == STATE::S || way->second.state_ == STATE::I) {
       assert(mshr_pkts.empty());
       way->first.pending_replacement = 3;
     } else {

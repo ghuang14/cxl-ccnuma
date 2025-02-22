@@ -174,9 +174,11 @@ auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
 
 bool CACHE::need_fill(const mshr_entry& mshr) { return mshr.first.replacement_idx != -1; }
 
-bool CACHE::should_stall(const tag_lookup_type& handle_pkt, STATE /*state*/) const
+bool CACHE::should_block(const request_state& req) { return req == request_state::Fwd_GETS || req == request_state::Fwd_GETX || req == request_state::INV; }
+
+bool CACHE::should_stall(const tag_lookup_type& handle_pkt, STATE state) const
 {
-  return std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address)) != std::end(MSHR);
+  return std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address)) != std::end(MSHR) && state.state_ == STATE::P;
 }
 
 std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<request_type>& reqs, bool prefetch)

@@ -146,12 +146,7 @@ class channel
     enum response_state {
       // Non State
       None = 0,
-      // L0->L1 response
-      Ack,
-      WB_Ack,
       // L1->L0 response
-      Data_Exclusive,
-      Data,
       Data_Stale,
       InvOwn,
       InvElse,
@@ -225,9 +220,7 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim:
 inline access_type translate_request_state(champsim::channel::request_type::request_state state) { return static_cast<access_type>(state - 1); }
 
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(champsim::channel::response_type::response_state::NUM_TYPES)> response_state_names{
-    "None"sv,          "Ack"sv,        "WB_Ack"sv,  "Data_Exclusive"sv,    "Data"sv,
-    "Data_Stale"sv,    "InvOwn"sv,     "InvElse"sv, "Fwd_GETX"sv,          "Fwd_GETS"sv,
-    "Fwd_GET_INSTR"sv, "MEMORY_ACK"sv, "DATA"sv,    "DATA_EXCLUSIVE"sv,    "MEMORY_DATA"sv,
-    "ACK"sv,           "WB_ACK"sv,     "UNBLOCK"sv, "EXCLUSIVE_UNBLOCK"sv, "INV"sv};
+    "None"sv, "Data_Stale"sv,     "InvOwn"sv,      "InvElse"sv, "Fwd_GETX"sv, "Fwd_GETS"sv, "Fwd_GET_INSTR"sv,     "MEMORY_ACK"sv,
+    "DATA"sv, "DATA_EXCLUSIVE"sv, "MEMORY_DATA"sv, "ACK"sv,     "WB_ACK"sv,   "UNBLOCK"sv,  "EXCLUSIVE_UNBLOCK"sv, "INV"sv};
 
 #endif

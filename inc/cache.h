@@ -131,6 +131,7 @@ public:
     uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
     int32_t pending_ack = 0;
     int32_t replacement_idx{-1};
+    bool waiting_lower_resp{false};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
     mshr_type(const mshr_type& mshr) = default;
@@ -202,9 +203,16 @@ private:
   template <int level>
   void mshr_and_forward_packet(const response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr);
   bool should_stall(const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state) const;
+  static bool should_block(const request_state& req_state);
   std::pair<bool, std::vector<int>> dispatch_request(const std::vector<request_type>& reqs, bool prefetch = false);
   template <int level>
   bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
+  static bool in_fabric(const champsim::address& paddress)
+  {
+    static const champsim::address fabric_base{0x0000000000000000};
+    static const champsim::address fabric_end{0x0000FFFFFFFFFFFF};
+    return paddress >= fabric_base && paddress <= fabric_end;
+  }
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
