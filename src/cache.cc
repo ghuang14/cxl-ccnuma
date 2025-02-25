@@ -31,6 +31,7 @@
 #include "deadlock.h"
 #include "instruction.h"
 #include "logger.hpp"
+#include "macro.hpp"
 #include "util/algorithm.h"
 #include "util/bits.h"
 #include "util/span.h"
@@ -123,6 +124,7 @@ CACHE::mshr_entry CACHE::mshr_type::merge(mshr_entry predecessor, mshr_entry suc
 
   assert(!successor.first.reqs.empty() && !predecessor.first.reqs.empty());
 
+  CHAMPSIM_ASSERT(successor.first.reqs.front().type_ != request_state::PREFETCH, "Error: Unstable merge from prefetching requests");
   mshr_type retval{(successor.first.reqs.front().type_ == request_state::PREFETCH) ? predecessor.first : successor.first};
 
   // set the time enqueued to the predecessor unless its a demand into prefetch, in which case we use the successor
@@ -132,9 +134,14 @@ CACHE::mshr_entry CACHE::mshr_type::merge(mshr_entry predecessor, mshr_entry suc
   retval.instr_depend_on_me = merged_instr;
   retval.reqs = merged_req;
   retval.data_promise = predecessor.first.data_promise;
-  assert(successor.first.replacement_idx == -1);
   retval.replacement_idx = predecessor.first.replacement_idx;
-  return {retval, {STATE::I}};
+  retval.tofill_owner = predecessor.first.tofill_owner;
+  retval.tofill_sharers = predecessor.first.tofill_sharers;
+  retval.tofill_dirty = predecessor.first.tofill_dirty;
+
+  // note: updated return state from the successor
+  STATE retstate = predecessor.second;
+  return {retval, retstate};
 }
 
 auto CACHE::fill_block(mshr_entry mshr, uint32_t metadata) -> cache_line
@@ -151,9 +158,33 @@ auto CACHE::fill_block(mshr_entry mshr, uint32_t metadata) -> cache_line
   to_fill.first.pf_metadata = metadata;
   to_fill.first.sharers = mshr.first.tofill_sharers;
   to_fill.first.owner = mshr.first.tofill_owner;
+  to_fill.first.dirty = mshr.first.tofill_dirty;
   to_fill.second = mshr.second;
 
   return to_fill;
+}
+
+void CACHE::update_cache_line(set_type::iterator cache_line_, STATE::state state, int64_t owner, bool clear, bool add, int64_t sharer)
+{
+  if (state != STATE::P) {
+    cache_line_->second.state_ = state;
+  }
+  if (owner != -1) {
+    cache_line_->first.owner = static_cast<uint32_t>(owner);
+  }
+  if (clear) {
+    cache_line_->first.sharers.clear();
+    return;
+  }
+  if (sharer != -1) {
+    if (add) {
+      cache_line_->first.sharers.insert(static_cast<uint32_t>(sharer));
+    } else {
+      CHAMPSIM_ASSERT(cache_line_->first.sharers.find(static_cast<uint32_t>(sharer)) == cache_line_->first.sharers.end(), "Error: erase sharer", sharer,
+                      "not exists.");
+      cache_line_->first.sharers.erase(static_cast<uint32_t>(sharer));
+    }
+  }
 }
 
 auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
@@ -168,6 +199,7 @@ auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
   to_fill.pf_metadata = metadata;
   to_fill.sharers = mshr.tofill_sharers;
   to_fill.owner = mshr.tofill_owner;
+  to_fill.dirty = mshr.tofill_dirty;
 
   return to_fill;
 }
@@ -176,10 +208,7 @@ bool CACHE::need_fill(const mshr_entry& mshr) { return mshr.first.replacement_id
 
 bool CACHE::should_block(const request_state& req) { return req == request_state::Fwd_GETS || req == request_state::Fwd_GETX || req == request_state::INV; }
 
-bool CACHE::should_stall(const tag_lookup_type& handle_pkt, STATE state) const
-{
-  return std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address)) != std::end(MSHR) && state.state_ == STATE::P;
-}
+bool CACHE::should_stall(const tag_lookup_type& /*handle_pkt*/, STATE state) { return state.state_ == STATE::P; }
 
 std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<request_type>& reqs, bool prefetch)
 {
@@ -231,7 +260,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
       return false;
     }
     // replacement finished
-    if (fill_mshr.first.reqs.front().finalized) {
+    if (fill_mshr.first.finalized) {
       // on-going req is finalized
       uint32_t metadata_thru = 0;
       champsim::address evicting_address = module_address(*vic_way);
@@ -255,7 +284,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
         sim_stats.total_miss_latency_cycles += (current_time - (fill_mshr.first.time_enqueued + clock_period)) / clock_period;
       }
       sim_stats.mshr_return.increment(std::pair{translate_request_state(fill_mshr.first.reqs.front().type_), fill_mshr.first.cpu});
-      assert(fill_mshr.first.reqs.front().pending_resps.empty());
+      assert(fill_mshr.first.pending_resps.empty());
 
       // recycle all other pending reqs
       for (auto req = std::next(std::begin(fill_mshr.first.reqs)); req != fill_mshr.first.reqs.end(); req++) {
@@ -270,12 +299,12 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
   }
   // Non-coherent cache only has non-fill needed REPLACEMENT, LOAD/STORE hit didn't count
   assert(fill_mshr.first.reqs.front().type_ == request_state::Replacement);
-  if (fill_mshr.first.reqs.front().finalized) {
+  if (fill_mshr.first.finalized) {
     auto way = get_way(fill_mshr.first.address);
     assert(way.has_value());
     way.value()->first.pending_replacement = 4;
   }
-  return fill_mshr.first.reqs.front().finalized;
+  return fill_mshr.first.finalized;
 }
 
 // Non-coherent cache request type: LOAD/STORE/REPLACEMENT => None/REPLACEMENT
@@ -422,7 +451,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
         assert(success);
         way.value()->first.dirty = false;
       }
-      to_allocate.first.reqs.front().finalized = true;
+      to_allocate.first.finalized = true;
       way.value()->first.pending_replacement = 3;
     } else {
       // see if we can proceed before actually deciding victim and sending packets
@@ -727,7 +756,7 @@ void CACHE::finish_packet(const response_type& packet)
       ret->push_back(response);
     }
   }
-  mshr->first.reqs.front().finalized = true;
+  mshr->first.finalized = true;
   if constexpr (champsim::debug_print) {
     fmt::print("[{}_MSHR] finish_packet instr_id: {} address: {} data: {} type: {} current: {}\n", this->NAME, mshr->first.instr_id, mshr->first.address,
                mshr->first.data_promise->data, request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)),

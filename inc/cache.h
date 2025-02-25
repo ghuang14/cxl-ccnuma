@@ -46,6 +46,7 @@
 #include "block.h"
 #include "cache_builder.h"
 #include "cache_stats.h"
+#include "cache_view.h"
 #include "champsim.h"
 #include "channel.h"
 #include "chrono.h"
@@ -131,15 +132,15 @@ public:
     uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
     int32_t pending_ack = 0;
     int32_t replacement_idx{-1};
-    bool waiting_lower_resp{false};
+    std::vector<std::pair<response_type, int /*resp & index in to_return*/>> pending_resps{};
+    std::vector<request_type> pending_reqs{};
+    bool tofill_dirty{false};
+    bool finalized{false};
 
     mshr_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued);
     mshr_type(const mshr_type& mshr) = default;
     mshr_type& operator=(const mshr_type& mshr) = default;
 
-    template <int level>
-    static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
-                                                                   std::pair<mshr_type, champsim::cache_block_state> successor);
     static std::pair<mshr_type, champsim::cache_block_state> merge(std::pair<mshr_type, champsim::cache_block_state> predecessor,
                                                                    std::pair<mshr_type, champsim::cache_block_state> successor);
   };
@@ -177,7 +178,11 @@ private:
 private:
   static BLOCK fill_block(mshr_type mshr, uint32_t metadata);
   static cache_line fill_block(mshr_entry mshr, uint32_t metadata);
+
   using set_type = std::vector<cache_line>;
+
+  static void update_cache_line(set_type::iterator cache_line_, STATE::state state = STATE::P, int64_t owner = -1, bool clear = false, bool add = false,
+                                int64_t sharer = -1);
 
   std::pair<set_type::iterator, set_type::iterator> get_set_span(champsim::address address);
   [[nodiscard]] std::pair<set_type::const_iterator, set_type::const_iterator> get_set_span(champsim::address address) const;
@@ -198,11 +203,11 @@ private:
 
   auto matches_address(champsim::address address) const;
   template <int level>
-  std::pair<mshr_entry, std::vector<request_type>> mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
+  mshr_entry mshr_and_forward_packet(const tag_lookup_type& handle_pkt, STATE state = {STATE::I});
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
   template <int level>
   void mshr_and_forward_packet(const response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr);
-  bool should_stall(const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state) const;
+  static bool should_stall([[maybe_unused]] const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state);
   static bool should_block(const request_state& req_state);
   std::pair<bool, std::vector<int>> dispatch_request(const std::vector<request_type>& reqs, bool prefetch = false);
   template <int level>
@@ -254,6 +259,7 @@ public:
   static std::unordered_map<channel_type*, uint32_t>& get_channel_to_idx_map();
   static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_return_map();
   static std::unordered_map<std::deque<response_type>*, uint32_t>& get_return_to_idx_map();
+  static champsim::cache_view& get_cache_view();
 
   static void init_channel_map(uint32_t idx, channel_type* channel)
   {
@@ -641,6 +647,8 @@ auto CACHE::initiate_tag_check(champsim::channel* ul)
 {
   return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](const auto& entry) {
     CACHE::tag_lookup_type retval{entry};
+    retval.from = entry.from;
+    retval.to = entry.to;
     retval.event_cycle = time;
 
     if constexpr (UpdateRequest) {
@@ -804,6 +812,8 @@ inline champsim::channel* CACHE::idx_to_random_upper_channel(uint32_t idx)
   auto cur = counter.fetch_add(1);
   return idx_to_upper_channels(idx)[cur % size_];
 }
+
+inline champsim::cache_view& CACHE::get_cache_view() { return champsim::cache_view::get_instance(); }
 
 #ifdef SET_ASIDE_CHAMPSIM_MODULE
 #undef SET_ASIDE_CHAMPSIM_MODULE
