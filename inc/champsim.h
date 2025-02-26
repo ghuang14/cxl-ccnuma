@@ -27,7 +27,6 @@
 #include "util/ratio.h"
 
 extern const std::size_t NUM_CPUS;
-extern const std::size_t NUM_CCXS;
 extern const std::size_t NUM_NODES;
 extern const unsigned BLOCK_SIZE;
 extern const unsigned PAGE_SIZE;

@@ -87,6 +87,14 @@ cache_builder_parts = {
     'frequency': '.clock_period(champsim::chrono::picoseconds{{{^clock_period}}})'
 }
 
+rc_builder_parts = {
+    'pq_size': '.pq_size({pq_size})',
+    'rq_size': '.rq_size({rq_size})',
+    'wq_size': '.wq_size({wq_size})',
+    'mshr_size': '.mshr_size({mshr_size})',
+    'lower_level': '.lower_level(&{^lower_level_queues})',
+}
+
 ptw_builder_parts = {
     'name': '.name("{name}")',
     'cpu': '.cpu({cpu})',
@@ -196,6 +204,30 @@ def get_cache_builder(elem, ul_pairs):
         (v for k,v in local_cache_builder_parts.items() if k[0] in elem and k[1] == elem[k[0]])
     ), indent=1, line_end=''))
     yield from (part.format(**elem, **local_params) for part in builder_parts)
+
+def get_rc_builder(elem, ul_pairs):
+    '''
+    Generate a champsim::rc_builder
+    '''
+    required_parts = [
+        '.name("{name}")',
+        '.upper_levels({{{^upper_levels_string}}})',
+    ]
+
+    uppers = (v for v in ul_pairs if v[0] == elem.get('name'))
+    local_params = {
+        '^defaults': elem.get('_defaults', ''),
+        '^upper_levels_string': vector_string(f'&channels.at({ul_pairs.index(v)})' for v in uppers),
+        '^lower_level_queues': f'channels.at({ul_pairs.index((elem.get("lower_level"), elem.get("name")))})'
+    }
+
+    builder_parts = itertools.chain(util.multiline(itertools.chain(
+        ('champsim::rc_builder{{ {^defaults} }}',),
+        required_parts,
+        (v for k,v in rc_builder_parts.items() if k in elem)
+    ), indent=1, line_end=''))
+    yield from (part.format(**elem, **local_params) for part in builder_parts)
+
 
 def get_ptw_builder(ptw, ul_pairs):
     '''
@@ -360,7 +392,7 @@ def decorate_queues(caches, ptws, pmem):
 def get_queue_info(ul_pairs, decoration):
     return [decoration.get(ll) for ll,_ in ul_pairs]
 
-def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs, build_id):
+def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, build_id):
     '''
     Generate the lines for a C++ file that instantiates a configuration.
     '''
@@ -423,9 +455,17 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs
         '},'
     )
 
+    filter_cache = list(filter(lambda x: not x['name'].endswith('RC'), caches))
     cache_instantiation_body = (
         'caches {',
-        *get_builder_function_call('CACHE', map(functools.partial(get_cache_builder, ul_pairs=ul_pairs), caches)),
+        *get_builder_function_call('CACHE', map(functools.partial(get_cache_builder, ul_pairs=ul_pairs), filter_cache)),
+        '},'
+    )
+
+    filter_cache = list(filter(lambda x: x['name'].endswith('RC'), caches))
+    rc_instantiation_body = (
+        'root_complexes {',
+        *get_builder_function_call('ROOT_COMPLEX', map(functools.partial(get_rc_builder, ul_pairs=ul_pairs), filter_cache)),
         '},'
     )
 
@@ -444,6 +484,7 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs
     yield from vmem_instantiation_body
     yield from ptw_instantiation_body
     yield from cache_instantiation_body
+    yield from rc_instantiation_body
     yield from core_instantiation_body
     yield '{'
     yield '}'
@@ -453,6 +494,9 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs
     yield ''
 
     yield from get_ref_vector_function('CACHE', f'{classname}::cache_view', 'caches')
+    yield ''
+
+    yield from get_ref_vector_function('ROOT_COMPLEX', f'{classname}::rc_view', 'root_complexes')
     yield ''
 
     yield from get_ref_vector_function('PageTableWalker', f'{classname}::ptw_view', 'ptws')
@@ -467,6 +511,7 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs
         'auto make_ref = [](auto& x){ return std::ref<champsim::operable>(x); };',
         'std::transform(std::begin(cores), std::end(cores), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(caches), std::end(caches), std::back_inserter(retval), make_ref);',
+        'std::transform(std::begin(root_complexes), std::end(root_complexes), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(ptws), std::end(ptws), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(drams), std::end(drams), std::back_inserter(retval), make_ref);',
         'return retval;'
@@ -474,7 +519,7 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, num_nodes, num_ccxs
     yield ''
 
 
-def get_instantiation_header(num_cpus, num_ccxs, num_nodes, env, build_id):
+def get_instantiation_header(num_cpus, num_nodes, env, build_id):
     yield '#include "environment.h"'
     yield '#include "vmem.h"'
     yield '#include <forward_list>'
@@ -487,11 +532,11 @@ def get_instantiation_header(num_cpus, num_ccxs, num_nodes, env, build_id):
         # 'MEMORY_CONTROLLER DRAM;',
         'std::forward_list<PageTableWalker> ptws;',
         'std::forward_list<CACHE> caches;',
+        'std::forward_list<ROOT_COMPLEX> root_complexes;',
         'std::forward_list<O3_CPU> cores;',
 
         'public:',
         f'constexpr static std::size_t num_cpus = {num_cpus};',
-        f'constexpr static std::size_t num_ccxs = {num_ccxs};',
         f'constexpr static std::size_t num_nodes = {num_nodes};',
         f'constexpr static std::size_t block_size = {env["block_size"]};',
         f'constexpr static std::size_t page_size = {env["page_size"]};',
@@ -499,6 +544,7 @@ def get_instantiation_header(num_cpus, num_ccxs, num_nodes, env, build_id):
         'generated_environment();',
         'std::vector<std::reference_wrapper<O3_CPU>> cpu_view() final;',
         'std::vector<std::reference_wrapper<CACHE>> cache_view() final;',
+        'std::vector<std::reference_wrapper<ROOT_COMPLEX>> rc_view() final;',
         'std::vector<std::reference_wrapper<PageTableWalker>> ptw_view() final;',
         'std::vector<std::reference_wrapper<MEMORY_CONTROLLER>> dram_view() final;',
         # 'MEMORY_CONTROLLER& dram_view() final;',

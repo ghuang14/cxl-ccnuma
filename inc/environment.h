@@ -25,12 +25,14 @@
 #include "ooo_cpu.h"
 #include "operable.h"
 #include "ptw.h"
+#include "root_complex.h"
 
 namespace champsim
 {
 struct environment {
   virtual std::vector<std::reference_wrapper<O3_CPU>> cpu_view() = 0;
   virtual std::vector<std::reference_wrapper<CACHE>> cache_view() = 0;
+  virtual std::vector<std::reference_wrapper<ROOT_COMPLEX>> rc_view() = 0;
   virtual std::vector<std::reference_wrapper<PageTableWalker>> ptw_view() = 0;
   // virtual MEMORY_CONTROLLER& dram_view() = 0;
   virtual std::vector<std::reference_wrapper<MEMORY_CONTROLLER>> dram_view() = 0;

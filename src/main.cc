@@ -44,7 +44,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
 using configured_environment = champsim::configured::generated_environment<CHAMPSIM_BUILD>;
 
 const std::size_t NUM_CPUS = configured_environment::num_cpus;
-const std::size_t NUM_CCXS = configured_environment::num_ccxs;
 const std::size_t NUM_NODES = configured_environment::num_nodes;
 
 const unsigned BLOCK_SIZE = configured_environment::block_size;

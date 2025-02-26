@@ -32,6 +32,7 @@
 #include "ooo_cpu.h"
 #include "operable.h"
 #include "phase_info.h"
+#include "root_complex.h"
 #include "tracereader.h"
 #include "vmem.h"
 
@@ -192,14 +193,13 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
 std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces)
 {
   int core_count = static_cast<int>(NUM_CPUS);
-  int node_count = static_cast<int>(NUM_NODES);        // nodes count, divide vmem(ptw,cpu)/dram according to this
-  int ccx_count_per_node = static_cast<int>(NUM_CCXS); // ccx count, divide caches according to this
+  int node_count = static_cast<int>(NUM_NODES); // nodes count, divide vmem(ptw,cpu)/dram according to this
   [[maybe_unused]] auto per_node_cores = core_count / node_count;
-  [[maybe_unused]] auto per_ccx_cores = core_count / (ccx_count_per_node * node_count);
-  LOG("Printing System Configuration...", core_count, node_count, ccx_count_per_node);
+  LOG("Printing System Configuration...", core_count, node_count, per_node_cores);
   auto ptws = env.ptw_view();
   auto caches = env.cache_view();
   auto cpus = env.cpu_view();
+  auto rcs = env.rc_view();
   assert(core_count == static_cast<int>(cpus.size()));
 
   auto* default_vmem = ptws.front().get().vmem;
@@ -216,12 +216,12 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
 
   auto numcores_len = std::to_string(core_count).length();
   auto numnodes_len = std::to_string(node_count).length();
-  auto numccxs_len = std::to_string(ccx_count_per_node).length();
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1dcaches = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1icaches = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l2caches{};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> llcs = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> dirs = {};
+  std::vector<std::pair<std::reference_wrapper<ROOT_COMPLEX>, int>> per_node_rcs = {};
   for (auto cache : caches) {
     auto pos = cache.get().NAME.find("cpu");
     if (pos != std::string::npos) { // L1I L1D TLBs
@@ -239,16 +239,19 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
         dirs.emplace_back(cache, node_id);
       } else if (cache.get().NAME.find("LLC") != std::string::npos) {
         llcs.emplace_back(cache, node_id);
+      } else {
+        CHAMPSIM_ASSERT(false, "Unknown component", cache.get().NAME);
       }
-    } else { // per ccx
-      pos = cache.get().NAME.find("ccx");
-      if (pos != std::string::npos) {
-        auto ccx_id = std::stoi(cache.get().name().substr(pos + 3, numccxs_len));
-        if (cache.get().NAME.find("L2C") != std::string::npos) {
-          l2caches.emplace_back(cache, ccx_id);
-        }
-      }
+    } else {
       // default components
+    }
+  }
+
+  for (auto rc : rcs) {
+    auto pos = rc.get().NAME.find("node");
+    if (pos != std::string::npos) { // per node RC
+      auto node_id = std::stoi(rc.get().NAME.substr(pos + 4, numnodes_len));
+      per_node_rcs.emplace_back(rc, node_id);
     }
   }
 
@@ -257,6 +260,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   std::sort(std::begin(l2caches), std::end(l2caches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(llcs), std::end(llcs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(dirs), std::end(dirs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(per_node_rcs), std::end(per_node_rcs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
 
   for (auto i = 0; i < core_count; i++) {
     ptws[i].get().vmem = sys_vmems[i / per_node_cores].get();
@@ -281,6 +285,10 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   for (const auto& dram : env.dram_view()) {
     LOG("DRAM", dram.get().NAME);
   }
+  LOG("Printing Root Complex Subsystem Configuration...");
+  for (const auto& rc : rcs) {
+    LOG("RC", rc.get().NAME);
+  }
 
   // Initialize operables
   for (champsim::operable& op : env.operable_view()) {
@@ -302,9 +310,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     } else if ((pos = cache.get().NAME.find("node")) != std::string::npos) { // per node DIR/LLC
       auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
       CACHE::init_channel_map(CACHE::component_to_idx(node_id, cache.get().NAME), cache.get().lower_level);
-    } else if ((pos = cache.get().NAME.find("ccx")) != std::string::npos) { // per ccx L2C
-      auto ccx_id = std::stoi(cache.get().NAME.substr(pos + 3, numccxs_len));
-      CACHE::init_channel_map(CACHE::component_to_idx(ccx_id, cache.get().NAME), cache.get().lower_level);
     }
   }
 
@@ -324,27 +329,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     for (auto& llc : llcs) {
       if (llc.second == dir.second) {
         CACHE::init_upper_channel_map(CACHE::component_to_idx(dir.second, dir.first.get().name()), llc.first.get().lower_level);
-      }
-    }
-  }
-
-  for (auto& llc : llcs) {
-    for (auto& l2c : l2caches) {
-      if (llc.second == l2c.second / ccx_count_per_node) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(llc.second, llc.first.get().name()), l2c.first.get().lower_level);
-      }
-    }
-  }
-
-  for (auto& l2c : l2caches) {
-    for (auto& l1d : l1dcaches) {
-      if (l2c.second == l1d.second / per_ccx_cores) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(l2c.second, l2c.first.get().name()), l1d.first.get().lower_level);
-      }
-    }
-    for (auto& l1i : l1icaches) {
-      if (l2c.second == l1i.second / per_ccx_cores) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(l2c.second, l2c.first.get().name()), l1i.first.get().lower_level);
       }
     }
   }

@@ -242,7 +242,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
 {
   cpu = fill_mshr.first.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   if (need_fill(fill_mshr)) {
     // LOAD/STORE miss
@@ -312,7 +312,7 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 {
   cpu = handle_pkt.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -408,7 +408,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   cpu = handle_pkt.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
+  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   const bool is_replacement = (handle_pkt.req.type_ == request_state::Replacement);
   if (is_replacement && (lower_level->wq_occupancy() == lower_level->wq_size())) {
@@ -988,13 +988,13 @@ void CACHE::initialize()
   if (std::regex_search(NAME, match, re)) {
     cpu = std::stoi(match[1].str());
     node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-    ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_CCXS * NUM_NODES));
+    ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
     return;
   }
   re = (R"(ccx(\d+))");
   if (std::regex_search(NAME, match, re)) {
     ccx = std::stoi(match[1].str());
-    node = ccx / static_cast<int>(NUM_CCXS);
+    node = ccx / static_cast<int>(NUM_NODES);
   }
 
   re = (R"(node(\d+))");

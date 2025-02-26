@@ -25,6 +25,7 @@
 #include "core_builder.h"
 #include "dram_builder.h"
 #include "ptw_builder.h"
+#include "rc_builder.h"
 
 namespace champsim::defaults
 {
@@ -151,6 +152,8 @@ const auto default_llc = champsim::cache_builder<champsim::cache_builder_module_
                              .reset_virtual_prefetch()
                              .reset_wq_checks_full_addr()
                              .prefetch_activate(access_type::LOAD, access_type::PREFETCH);
+
+const auto default_rc = champsim::rc_builder{}.name("RC").pq_size(64).rq_size(64).wq_size(64).mshr_size(128);
 
 const auto default_dir = champsim::cache_builder<champsim::cache_builder_module_type_holder<no>, champsim::cache_builder_module_type_holder<lru>>{}
                              .name("DIR")

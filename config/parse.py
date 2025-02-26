@@ -136,6 +136,15 @@ def core_default_names(cpu):
     }
     return util.chain(cpu, default_element_names, default_core)
 
+def cluster_default_names(cluster):
+    """ Apply defaults to a cpu with the given index """
+    default_element_names = {n: f'{cluster["name"]}_{n}' for n in ('L1D', 'LLC', 'RC', 'DIR')}
+    default_core = {
+        'frequency' : 4000,
+        'DIB': {},
+    }
+    return util.chain(cluster, default_element_names, default_core)
+
 def default_frequencies(cores, caches):
     '''
     Get frequencies as the maximum of the upper levels.
@@ -237,9 +246,9 @@ class NormalizedConfiguration:
         # Copy or trim cores as necessary to fill out the specified number of cores
         self.cores = duplicate_to_length(config_file.get('ooo_cpu', [{}]), config_file.get('num_cores', 1))
         self.nodes = [{'name': f'node{i}'} for i in range(config_file.get('num_nodes', 1))]
+        self.clusters = [{'name': f'cluster{i}'} for i in range(config_file.get('num_clusters', 1))]
         self.num_nodes = len(self.nodes)
-        self.ccxs = [{'name': f'ccx{i}'} for i in range(config_file.get('num_ccxs', 1))]
-        self.num_ccxs = len(self.ccxs)
+        self.num_clusters = len(self.clusters)
 
         core_default = config_file.get('ooo_cpu', [{}])[-1]
         dib_default = config_file.get('DIB', {})
@@ -255,6 +264,7 @@ class NormalizedConfiguration:
             )
         )
         self.cores = [util.chain(cpu, core_from_config, {'name': f'cpu{i}'}) for i,cpu in enumerate(self.cores)]
+        self.clusters = [util.chain(cluster, core_from_config, {'name': f'cluster{i}'}) for i,cluster in enumerate(self.clusters)]
 
         if verbose:
             print('P: core count', len(self.cores))
@@ -266,17 +276,16 @@ class NormalizedConfiguration:
             (extract_element(name, core, config_file) for core, name in itertools.product(self.cores, pinned_cache_names))
         )
 
-        # per ccx structure
-        l2cs=(util.combine_named(
-            (extract_element('L2C', ccx, config_file) for ccx in self.ccxs)
-        ))
-        self.caches.update(l2cs)
-        
         # per node structure
         llcs=(util.combine_named(
             (extract_element('LLC', node, config_file) for node in self.nodes)
         ))
         self.caches.update(llcs)
+
+        rcs=(util.combine_named(
+            (extract_element('RC', node, config_file) for node in self.nodes)
+        ))
+        self.caches.update(rcs)
 
         dirs=(util.combine_named(
             (extract_element('DIR', node, config_file) for node in self.nodes)
@@ -284,6 +293,14 @@ class NormalizedConfiguration:
         # for node_id, dir in enumerate(dirs.values()):
         #     dir['lower_level'] = f'node{node_id}_dram'
         self.caches.update(dirs)
+
+
+        # per cluster structure
+        per_cluster_pinned_names = ('L1D', 'LLC', 'RC', 'DIR')
+        per_cluster_caches = util.combine_named(
+            (extract_element(name, cluster, config_file) for cluster, name in itertools.product(self.clusters, per_cluster_pinned_names)),
+        )
+        self.caches.update(per_cluster_caches)
 
         if verbose:
             print("parse_cache:", self.caches)
@@ -295,7 +312,8 @@ class NormalizedConfiguration:
         #     print('P: L2Cs', list(l2cs.keys()))
 
         self.pmem = util.combine_named(
-            (extract_element('dram', node, config_file) for node in self.nodes)
+            (extract_element('dram', node, config_file) for node in self.nodes),
+            (extract_element('dram', cluster, config_file) for cluster in self.clusters) # per cluster structure
         )
         
         self.ptws = util.combine_named(
@@ -386,19 +404,23 @@ class NormalizedConfiguration:
 
         # note: flexible cache settings here
         cores = [{'_index': i, **core_default_names(cpu)} for i,cpu in enumerate(self.cores)]
+        clusters = [{**cluster_default_names(cluster)} for cluster in self.clusters]
         # add {'LLC':'node0_LLC', 'DIR':'node0_DIR', 'DRAM':'node0_dram'} to NUMA nodes
         per_node_size = len(cores) / len(self.nodes)
-        cores = [{**core, **{n: f'node{int(cpu_id / per_node_size)}_{n}' for n in ('LLC', 'DIR')}} for cpu_id, core in enumerate(cores)]
+        cores = [{**core, **{n: f'node{int(cpu_id / per_node_size)}_{n}' for n in ('LLC', 'RC', 'DIR')}} for cpu_id, core in enumerate(cores)]
         cores = [{**core, **{n: f'node{int(cpu_id / per_node_size)}_dram' for n in ('DRAM',)}} for cpu_id, core in enumerate(cores)]
+        clusters = [{**cluster, **{n: f'cluster{int(0)}_{n}' for n in ('L1D', 'LLC', 'RC', 'DIR')}} for cluster in clusters]
         # add {'L2C':'ccx0_L2C', 'L2C':'ccx1_L2C', ...} to cores: ccx1&ccx2|ccx3&ccx4 as 2 NUMA nodes
-        per_ccx_size = per_node_size / len(self.ccxs)
-        cores = [{**core, **{n: f'ccx{int(cpu_id / per_ccx_size)}_{n}' for n in ('L2C',)}} for cpu_id, core in enumerate(cores)]
+        # per_ccx_size = per_node_size / len(self.ccxs)
+        # cores = [{**core, **{n: f'ccx{int(cpu_id / per_ccx_size)}_{n}' for n in ('L2C',)}} for cpu_id, core in enumerate(cores)]
         # print("core::3",cores)
 
         pmem = util.combine_named(self.pmem.values(), *map(defaults.dram_node_defaults, cores))
 
-        path_root_names = tuple(tuple(cpu[name] for cpu in cores) for name in ('L1I', 'L1D', 'ITLB', 'DTLB', 'STLB', 'PTW', 'L2C', 'LLC', 'DIR')) 
+        path_root_names = tuple(tuple(cpu[name] for cpu in cores) for name in ('L1I', 'L1D', 'ITLB', 'DTLB', 'STLB', 'PTW', 'LLC', 'RC', 'DIR')) 
         path_root_names = tuple(tuple(set(name)) for name in path_root_names) # filter out same name
+        path_cluster_names = tuple(tuple(cluster[name] for cluster in clusters) for name in ('L1D', 'LLC', 'RC', 'DIR'))
+        path_root_names = path_root_names + path_cluster_names
         # print("path_root_names",path_root_names)
 
         # Instantiate any missing default caches
@@ -452,8 +474,8 @@ class NormalizedConfiguration:
 
             # The end of the data path is the physical memory
             *((
-                path_end_in(util.iter_system(caches, cpu['L1I']), 'dummy_DRAM'),
-                path_end_in(util.iter_system(caches, cpu['L1D']), 'dummy_DRAM'),
+                path_end_in(util.iter_system(caches, cpu['L1I']), cpu['DRAM']),
+                path_end_in(util.iter_system(caches, cpu['L1D']), cpu['DRAM']),
                 path_end_in(util.iter_system(caches, cpu['ITLB']), cpu['PTW']),
                 path_end_in(util.iter_system(caches, cpu['DTLB']), cpu['PTW'])
              ) for cpu in cores),
@@ -467,6 +489,11 @@ class NormalizedConfiguration:
                '_prefetcher_data': [*map(functools.partial(prefetcher_parse, cache=cache), util.wrap_list(cache.get('prefetcher', 'no')))]
             } for k,cache in caches.items())
         )
+
+        # add frequency to per cluster caches
+        for cache in caches.values():
+            if cache['name'] == 'cluster0_L1D' or cache['name'] == 'cluster0_RC' or cache['name'] == 'cluster0_DIR' or cache['name'] == 'cluster0_LLC':
+                cache['frequency'] = cores[0]['frequency']
 
         ptws = util.combine_named(
             ptws.values(),
@@ -503,8 +530,7 @@ class NormalizedConfiguration:
             'ptws': tuple(ptws.values()),
             'pmem': tuple(pmem.values()),
             'vmem': vmem,
-            'num_nodes': self.num_nodes,
-            'num_ccxs': self.num_ccxs
+            'num_nodes': self.num_nodes
         }
         module_info = {
             'repl': util.combine_named(*(c['_replacement_data'] for c in caches.values()), replacement_context.find_all()),

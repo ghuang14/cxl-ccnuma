@@ -18,14 +18,19 @@ from . import util
 
 def cache_core_defaults(cpu):
     ''' Generate the lower levels that a default core would expect for each of its caches '''
-    yield { 'name': cpu.get('L1I'), 'lower_level': cpu.get('L2C') }
-    yield { 'name': cpu.get('L1D'), 'lower_level': cpu.get('L2C') }
+    yield { 'name': cpu.get('L1I'), 'lower_level': cpu.get('LLC') }
+    yield { 'name': cpu.get('L1D'), 'lower_level': cpu.get('LLC') }
     yield { 'name': cpu.get('ITLB'), 'lower_level': cpu.get('STLB') }
     yield { 'name': cpu.get('DTLB'), 'lower_level': cpu.get('STLB') }
-    yield { 'name': cpu.get('L2C'), 'lower_level': cpu.get('LLC') }
-    yield { 'name': cpu.get('LLC'), 'lower_level': cpu.get('DIR') }
+    # yield { 'name': cpu.get('L2C'), 'lower_level': cpu.get('LLC') }
+    yield { 'name': cpu.get('LLC'), 'lower_level': cpu.get('RC') }
+    yield { 'name': cpu.get('RC'), 'lower_level': cpu.get('DIR') }
     yield { 'name': cpu.get('DIR'), 'lower_level': cpu.get('DRAM') }
     yield { 'name': cpu.get('STLB'), 'lower_level': cpu.get('PTW') }
+    yield { 'name': 'cluster0_L1D', 'lower_level': 'cluster0_LLC' }
+    yield { 'name': 'cluster0_LLC', 'lower_level': 'cluster0_RC' }
+    yield { 'name': 'cluster0_RC', 'lower_level': 'cluster0_DIR' }
+    yield { 'name': 'cluster0_DIR', 'lower_level': 'cluster0_dram' }
 
 def ptw_core_defaults(cpu):
     ''' Generate the lower levels that a default core would expect for each of its PTWs '''
@@ -41,20 +46,23 @@ def list_defaults_for_core(cpu, caches):
     dcache_path = itertools.tee(util.iter_system(caches, cpu.get('L1D')), 2)
     itlb_path = itertools.tee(util.iter_system(caches, cpu.get('ITLB')), 2)
     dtlb_path = itertools.tee(util.iter_system(caches, cpu.get('DTLB')), 2)
+    dcache_cluster_path = itertools.tee(util.iter_system(caches, 'cluster0_L1D'), 1)
 
     l1i_members = (
         { '_first_level': True, '_is_instruction_cache': True,
          '_defaults': 'champsim::defaults::default_l1i', '_queue_factor': 32 },
-        { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
+        # { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
+        { '_defaults': 'champsim::defaults::default_rc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
 
     )
 
     l1d_members = (
         { '_first_level': True, '_defaults': 'champsim::defaults::default_l1d', '_queue_factor': 32 },
-        { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
+        # { '_defaults': 'champsim::defaults::default_l2c', '_queue_factor': 16 },
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
+        { '_defaults': 'champsim::defaults::default_rc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
     )
 
@@ -77,7 +85,8 @@ def list_defaults_for_core(cpu, caches):
         map(util.chain, itlb_path[0], itlb_members), #ITLB path
         map(util.chain, dtlb_path[0], dtlb_members), #DTLB path
         map(connect_translator, icache_path[1], itlb_path[1]), #L1I translation path
-        map(connect_translator, dcache_path[1], dtlb_path[1]) #L1D translation path
+        map(connect_translator, dcache_path[1], dtlb_path[1]), #L1D translation path
+        map(util.chain, dcache_cluster_path[0], l1d_members) #L1D cluster path
     )
 
 # Round-Robin recipe from itertools
