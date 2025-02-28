@@ -26,6 +26,7 @@
 
 #include "cache.h"
 #include "champsim.h"
+#include "channel_mapping.h"
 #include "deadlock.h"
 #include "instruction.h"
 #include "util/span.h"
@@ -273,8 +274,8 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
   fetch_packet.instr_id = begin->instr_id;
   fetch_packet.ip = begin->ip;
   fetch_packet.cpu = cpu;
-  fetch_packet.from = CACHE::component_to_idx(cpu, "CPU_IBUS");
-  fetch_packet.to = CACHE::component_to_idx(cpu, "L1I");
+  fetch_packet.from = champsim::channel_mapping::component_to_idx(cpu, "CPU");
+  fetch_packet.to = champsim::channel_mapping::component_to_idx(cpu, "L1I");
 
   std::transform(begin, end, std::back_inserter(fetch_packet.instr_depend_on_me), [](const auto& instr) { return instr.instr_id; });
 
@@ -612,8 +613,8 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   data_packet.instr_id = sq_entry.instr_id;
   data_packet.ip = sq_entry.ip;
   data_packet.cpu = cpu;
-  data_packet.from = CACHE::component_to_idx(cpu, "CPU_DBUS");
-  data_packet.to = CACHE::component_to_idx(cpu, "L1D");
+  data_packet.from = champsim::channel_mapping::component_to_idx(cpu, "CPU");
+  data_packet.to = champsim::channel_mapping::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {
     fmt::print("[SQ] {} instr_id: {} vaddr: {:x}\n", __func__, data_packet.instr_id, data_packet.v_address);
@@ -629,8 +630,8 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   data_packet.instr_id = lq_entry.instr_id;
   data_packet.ip = lq_entry.ip;
   data_packet.cpu = cpu;
-  data_packet.from = CACHE::component_to_idx(cpu, "CPU_DBUS");
-  data_packet.to = CACHE::component_to_idx(cpu, "L1D");
+  data_packet.from = champsim::channel_mapping::component_to_idx(cpu, "CPU");
+  data_packet.to = champsim::channel_mapping::component_to_idx(cpu, "L1D");
 
   if constexpr (champsim::debug_print) {
     fmt::print("[LQ] {} instr_id: {} vaddr: {:#x}\n", __func__, data_packet.instr_id, data_packet.v_address);

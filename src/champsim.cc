@@ -19,19 +19,28 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 
 #include "cache.h"
+#include "channel.h"
+#include "channel_mapping.h"
+#include "channel_reconfig.h"
 #include "dram_builder.h"
 #include "environment.h"
+#include "macro.hpp"
 #include "ooo_cpu.h"
 #include "operable.h"
 #include "phase_info.h"
+#include "ptw.h"
+#include "rc_builder.h"
 #include "root_complex.h"
 #include "tracereader.h"
 #include "vmem.h"
@@ -203,25 +212,35 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   assert(core_count == static_cast<int>(cpus.size()));
 
   auto* default_vmem = ptws.front().get().vmem;
-  std::vector<std::shared_ptr<VirtualMemory>> sys_vmems;
-  for (auto i = 0; i < node_count; i++) {
-    // std::random_device rd;
-    // std::mt19937_64 gen(rd());
-    // std::uniform_int_distribution<uint64_t> dis;
-    // auto randomization_seed = dis(gen);
-    auto vmem =
-        std::make_shared<VirtualMemory>(default_vmem->pte_page_size, default_vmem->pt_levels, default_vmem->minor_fault_penalty, env.dram_view().at(i), 1);
-    sys_vmems.push_back(vmem);
-  }
+  // std::vector<std::shared_ptr<VirtualMemory>> sys_vmems;
+  // for (auto i = 0; i < node_count; i++) {
+  //   // std::random_device rd;
+  //   // std::mt19937_64 gen(rd());
+  //   // std::uniform_int_distribution<uint64_t> dis;
+  //   // auto randomization_seed = dis(gen);
+  //   auto vmem =
+  //       std::make_shared<VirtualMemory>(default_vmem->pte_page_size, default_vmem->pt_levels, default_vmem->minor_fault_penalty, env.dram_view().at(i), 1);
+  //   sys_vmems.push_back(vmem);
+  // }
 
   auto numcores_len = std::to_string(core_count).length();
   auto numnodes_len = std::to_string(node_count).length();
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> dtlbs = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> itlbs = {};
+  std::vector<std::pair<std::reference_wrapper<CACHE>, int>> stlbs = {};
+  std::vector<std::pair<std::reference_wrapper<PageTableWalker>, int>> per_core_ptws = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1dcaches = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l1icaches = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> l2caches{};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> llcs = {};
   std::vector<std::pair<std::reference_wrapper<CACHE>, int>> dirs = {};
   std::vector<std::pair<std::reference_wrapper<ROOT_COMPLEX>, int>> per_node_rcs = {};
+  std::vector<std::pair<std::reference_wrapper<MEMORY_CONTROLLER>, int>> per_node_drams = {};
+  std::vector<std::reference_wrapper<ROOT_COMPLEX>> cluster_rc = {};
+  std::vector<std::reference_wrapper<CACHE>> cluster_llc = {};
+  std::vector<std::reference_wrapper<CACHE>> cluster_dir = {};
+  std::vector<std::reference_wrapper<MEMORY_CONTROLLER>> cluster_dram = {};
+
   for (auto cache : caches) {
     auto pos = cache.get().NAME.find("cpu");
     if (pos != std::string::npos) { // L1I L1D TLBs
@@ -232,6 +251,12 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
         l1dcaches.emplace_back(cache, cpu_id);
       } else if (cache.get().name().find("L2C") != std::string::npos) {
         l2caches.emplace_back(cache, cpu_id);
+      } else if (cache.get().name().find("DTLB") != std::string::npos) {
+        dtlbs.emplace_back(cache, cpu_id);
+      } else if (cache.get().name().find("ITLB") != std::string::npos) {
+        itlbs.emplace_back(cache, cpu_id);
+      } else if (cache.get().name().find("STLB") != std::string::npos) {
+        stlbs.emplace_back(cache, cpu_id);
       }
     } else if ((pos = cache.get().name().find("node")) != std::string::npos) { // DIR/LLC
       auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
@@ -242,9 +267,25 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
       } else {
         CHAMPSIM_ASSERT(false, "Unknown component", cache.get().NAME);
       }
+    } else if ((pos = cache.get().name().find("cluster")) != std::string::npos) {
+      // per cluster component
+      if (cache.get().name().find("DIR") != std::string::npos) {
+        cluster_dir.emplace_back(cache);
+      } else if (cache.get().name().find("LLC") != std::string::npos) {
+        cluster_llc.emplace_back(cache);
+      } else {
+        // other per cluster components L1D LLC
+      }
     } else {
       // default components
     }
+  }
+
+  for (auto& ptw : ptws) {
+    auto pos = ptw.get().NAME.find("cpu");
+    assert(pos != std::string::npos);
+    auto cpu_id = std::stoi(ptw.get().NAME.substr(pos + 3, numcores_len));
+    per_core_ptws.emplace_back(ptw, cpu_id);
   }
 
   for (auto rc : rcs) {
@@ -252,9 +293,34 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     if (pos != std::string::npos) { // per node RC
       auto node_id = std::stoi(rc.get().NAME.substr(pos + 4, numnodes_len));
       per_node_rcs.emplace_back(rc, node_id);
+    } else {
+      pos = rc.get().name().find("cluster");
+      if (pos == std::string::npos) {
+        CHAMPSIM_ASSERT(false, "Unknown component", rc.get().NAME);
+      }
+      // per cluster component
+      cluster_rc.emplace_back(rc);
     }
   }
 
+  for (auto dram : env.dram_view()) {
+    if (dram.get().name().find("cluster") != std::string::npos) {
+      cluster_dram.emplace_back(dram);
+    } else if (dram.get().name().find("node") != std::string::npos) {
+      uint32_t node_id = std::stoi(dram.get().name().substr(4, numnodes_len));
+      per_node_drams.emplace_back(dram, node_id);
+    }
+  }
+
+  CHAMPSIM_ASSERT(cluster_rc.size() == 1, "Unexpected RC component size", cluster_rc.front().get().NAME, cluster_rc.size());
+  CHAMPSIM_ASSERT(cluster_dir.size() == 1, "Unexpected DIR component size", cluster_dir.front().get().NAME, cluster_dir.size());
+  CHAMPSIM_ASSERT(cluster_dram.size() == 1, "Unexpected DRAM component size", cluster_dram.front().get().NAME, cluster_dram.size());
+  CHAMPSIM_ASSERT(cluster_llc.size() == 1, "Unexpected LLC component size", cluster_llc.front().get().NAME, cluster_llc.size());
+
+  std::sort(std::begin(dtlbs), std::end(dtlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(itlbs), std::end(itlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(stlbs), std::end(stlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
+  std::sort(std::begin(per_core_ptws), std::end(per_core_ptws), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(l1dcaches), std::end(l1dcaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(l1icaches), std::end(l1icaches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(l2caches), std::end(l2caches), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
@@ -262,12 +328,13 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   std::sort(std::begin(dirs), std::end(dirs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(per_node_rcs), std::end(per_node_rcs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
 
-  for (auto i = 0; i < core_count; i++) {
-    ptws[i].get().vmem = sys_vmems[i / per_node_cores].get();
-  }
+  // for (auto i = 0; i < core_count; i++) {
+  //   ptws[i].get().vmem = sys_vmems[i / per_node_cores].get();
+  // }
   // for (auto i = 0; i < nodes; i++) {
   //   sys_vmems[i].get()->set_dram(&(env.dram_view().at(i).get()));
   // }
+  default_vmem->set_dram(&(cluster_dram.front().get()));
 
   LOG("Printing Cache Subsystem Configuration...");
   for (const auto& cache : caches) {
@@ -290,59 +357,242 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     LOG("RC", rc.get().NAME);
   }
 
+  // init channel templates
+  channel_reconf::init_template("cpu0_L1D", "node0_LLC", l1dcaches.front().first.get().lower_level);
+  channel_reconf::init_template("cpu0_L1I", "node0_LLC", l1icaches.front().first.get().lower_level);
+  channel_reconf::init_template("node0_LLC", "node0_RC", llcs.front().first.get().lower_level);
+  channel_reconf::init_template("node0_RC", "node0_DIR", per_node_rcs.front().first.get().get_per_node_lower_level());
+  channel_reconf::init_template("node0_DIR", "node0_DRAM", dirs.front().first.get().lower_level);
+  channel_reconf::init_template("cluster0_LLC", "cluster0_DIR", cluster_llc.front().get().lower_level);
+  channel_reconf::init_template("cluster0_DIR", "cluster0_RC", cluster_dir.front().get().lower_level);
+  channel_reconf::init_template("cluster0_RC", "cluster0_DRAM", cluster_rc.front().get().get_per_node_lower_level());
+  channel_reconf::init_template("node0_CPU", "L1D", cpus.front().get().get_l1d_lower_level());
+  channel_reconf::init_template("node0_CPU", "L1I", cpus.front().get().get_l1i_lower_level());
+  {
+    // clear all stale channels
+    cluster_dir.front().get().upper_levels.clear();
+    for (auto& dram : per_node_drams) {
+      dram.first.get().get_upper_levels().clear();
+    }
+    for (auto& rc : per_node_rcs) {
+      rc.first.get().set_per_node_lower_level(nullptr);
+    }
+  }
+  {
+    // llc -> l1d
+    auto* template_channel = channel_reconf::get_template_channel("CPU", "L1D");
+    for (auto& l1d : l1dcaches) {
+      for (auto& llc : llcs) {
+        if (l1d.second / per_node_cores == llc.second) {
+          auto* new_channel = new champsim::channel(*template_channel);
+          llc.first.get().upper_level_out_req.push_back(new_channel);
+          l1d.first.get().lower_level_in_req = new_channel;
+          break;
+        }
+      }
+    }
+  }
+  {
+    // llc -> l1i
+    auto* template_channel = channel_reconf::get_template_channel("CPU", "L1I");
+    for (auto& l1i : l1icaches) {
+      for (auto& llc : llcs) {
+        if (l1i.second / per_node_cores == llc.second) {
+          auto* new_channel = new champsim::channel(*template_channel);
+          llc.first.get().upper_level_out_req.push_back(new_channel);
+          l1i.first.get().lower_level_in_req = new_channel;
+          break;
+        }
+      }
+    }
+  }
+  {
+    // per_node_RC -> per_node_LLC
+    auto* template_channel = channel_reconf::get_template_channel("L1D", "LLC");
+    for (auto& llc : llcs) {
+      for (auto& rc : per_node_rcs) {
+        if (rc.second == llc.second) {
+          auto* new_channel = new champsim::channel(*template_channel);
+          rc.first.get().get_upper_level_out_req().push_back(new_channel);
+          llc.first.get().lower_level_in_req = new_channel;
+          break;
+        }
+      }
+    }
+  }
+  {
+    // per_node_RC -> per_node_DRAM
+    auto* template_channel = channel_reconf::get_template_channel("DIR", "DRAM");
+    for (auto& rc : per_node_rcs) {
+      for (auto& dram : per_node_drams) {
+        if (dram.second == rc.second) {
+          auto* new_channel = new champsim::channel(*template_channel);
+          rc.first.get().set_per_node_lower_level(new_channel);
+          dram.first.get().get_upper_levels().push_back(new_channel);
+          break;
+        }
+      }
+    }
+  }
+  {
+    // per_node_RC -> cluster_DIR
+    auto* template_channel = channel_reconf::get_template_channel("cluster0_LLC", "cluster0_DIR");
+    for (auto& rc : per_node_rcs) {
+      auto* new_channel = new champsim::channel(*template_channel);
+      rc.first.get().set_cluster_dir_lower_level(new_channel);
+      cluster_dir.front().get().upper_levels.push_back(new_channel);
+    }
+  }
+  {
+    // per_node_RC -> cluster_RC
+    auto* template_channel = channel_reconf::get_template_channel("cluster0_DIR", "cluster0_RC");
+    for (auto& rc : per_node_rcs) {
+      auto* new_channel = new champsim::channel(*template_channel);
+      rc.first.get().set_cluster_rc_lower_level(new_channel);
+      cluster_rc.front().get().get_upper_levels().push_back(new_channel);
+    }
+  }
+  {
+    // cluster_RC -> per_node_RC
+    auto* template_channel = channel_reconf::get_template_channel("LLC", "RC");
+    for (auto& rc : per_node_rcs) {
+      auto* new_channel = new champsim::channel(*template_channel);
+      cluster_rc.front().get().get_upper_level_out_req().push_back(new_channel);
+      rc.first.get().set_cluster_rc_lower_level_in_req(new_channel);
+    }
+  }
+  {
+    // cluster_DIR -> per_node_RC
+    auto* template_channel = channel_reconf::get_template_channel("LLC", "RC");
+    for (auto& rc : per_node_rcs) {
+      auto* new_channel = new champsim::channel(*template_channel);
+      cluster_dir.front().get().upper_level_out_req.push_back(new_channel);
+      rc.first.get().set_cluster_dir_lower_level_in_req(new_channel);
+    }
+  }
+
+  // init channel mapping
+  // cpu -> l1i/l1d
+  LOG("Reconfigure cpu->l1i/l1d...");
+  for (auto& cpu : cpus) {
+    uint32_t cpu_id = cpu.get().cpu;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, cpu.get().name()), channel_mapping::component_to_idx(cpu_id, "L1D"),
+                                      cpu.get().get_l1d_lower_level());
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, cpu.get().name()), channel_mapping::component_to_idx(cpu_id, "L1I"),
+                                      cpu.get().get_l1i_lower_level());
+  }
+
+  // l1i -> itlb
+  LOG("Reconfigure l1i->itlb...");
+  for (auto& l1i : l1icaches) {
+    uint32_t cpu_id = l1i.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "L1I"), channel_mapping::component_to_idx(cpu_id, "ITLB"),
+                                      l1i.first.get().lower_translate);
+  }
+  // l1d -> dtlb
+  LOG("Reconfigure l1d->dtlb...");
+  for (auto& l1d : l1dcaches) {
+    uint32_t cpu_id = l1d.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "L1D"), channel_mapping::component_to_idx(cpu_id, "DTLB"),
+                                      l1d.first.get().lower_translate);
+  }
+  // dtlb -> stlb
+  LOG("Reconfigure dtlb->stlb...");
+  for (auto& dtlb : dtlbs) {
+    uint32_t cpu_id = dtlb.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "DTLB"), channel_mapping::component_to_idx(cpu_id, "STLB"),
+                                      dtlb.first.get().lower_level);
+  }
+  // itlb -> stlb
+  LOG("Reconfigure itlb->stlb...");
+  for (auto& itlb : itlbs) {
+    uint32_t cpu_id = itlb.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "ITLB"), channel_mapping::component_to_idx(cpu_id, "STLB"),
+                                      itlb.first.get().lower_level);
+  }
+  // stlb -> ptw
+  LOG("Reconfigure stlb->ptw...");
+  for (auto& stlb : stlbs) {
+    uint32_t cpu_id = stlb.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "STLB"), channel_mapping::component_to_idx(cpu_id, "PTW"),
+                                      stlb.first.get().lower_level);
+  }
+  // ptw -> l1d
+  LOG("Reconfigure ptw->l1d...");
+  for (auto& ptw : per_core_ptws) {
+    uint32_t cpu_id = ptw.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "PTW"), channel_mapping::component_to_idx(cpu_id, "L1D"),
+                                      ptw.first.get().get_lower_level());
+  }
+  // l1d -> llc && llc -> l1d
+  LOG("Reconfigure l1d->llc...");
+  for (auto& l1d : l1dcaches) {
+    uint32_t cpu_id = l1d.second;
+    uint32_t node_id = cpu_id / per_node_cores;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "L1D"), channel_mapping::component_to_idx(node_id, "LLC"),
+                                      l1d.first.get().lower_level);
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "LLC"), channel_mapping::component_to_idx(cpu_id, "L1D"),
+                                      l1d.first.get().lower_level_in_req);
+  }
+  // l1i -> llc && llc -> l1i
+  LOG("Reconfigure l1i->llc...");
+  for (auto& l1i : l1icaches) {
+    uint32_t cpu_id = l1i.second;
+    uint32_t node_id = cpu_id / per_node_cores;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(cpu_id, "L1I"), channel_mapping::component_to_idx(node_id, "LLC"),
+                                      l1i.first.get().lower_level);
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "LLC"), channel_mapping::component_to_idx(cpu_id, "L1I"),
+                                      l1i.first.get().lower_level_in_req);
+  }
+  // llc -> rc && rc -> llc
+  LOG("Reconfigure llc->rc...");
+  for (auto& llc : llcs) {
+    uint32_t node_id = llc.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "LLC"), channel_mapping::component_to_idx(node_id, "RC"),
+                                      llc.first.get().lower_level);
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "RC"), channel_mapping::component_to_idx(node_id, "LLC"),
+                                      llc.first.get().lower_level_in_req);
+  }
+  // rc -> global dir && global dir -> rc
+  for (auto& rc : per_node_rcs) {
+    uint32_t node_id = rc.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "RC"),
+                                      channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"),
+                                      rc.first.get().get_cluster_dir_lower_level());
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"),
+                                      channel_mapping::component_to_idx(node_id, "RC"), rc.first.get().get_cluster_dir_lower_level_in_req());
+  }
+  // rc -> global rc && global rc -> rc
+  LOG("Reconfigure rc->global rc...");
+  for (auto& rc : per_node_rcs) {
+    uint32_t node_id = rc.second;
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(node_id, "RC"),
+                                      channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "RC"),
+                                      rc.first.get().get_cluster_rc_lower_level());
+    channel_mapping::init_channel_map(channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "RC"),
+                                      channel_mapping::component_to_idx(node_id, "RC"), rc.first.get().get_cluster_rc_lower_level_in_req());
+  }
+  // update global dir upper_levels
+  LOG("Reconfigure global dir upper_levels...");
+  cluster_dir.begin()->get().upper_levels.clear();
+  for (auto& rc : per_node_rcs) {
+    cluster_dir.begin()->get().upper_levels.push_back(rc.first.get().get_cluster_dir_lower_level());
+  }
+  // global dir -> global rc
+  LOG("Reconfigure global dir->global rc...");
+  channel_mapping::init_channel_map(channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"),
+                                    channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "RC"), cluster_dir.front().get().lower_level);
+
+  // global rc -> global dram
+  channel_mapping::init_channel_map(channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "RC"),
+                                    channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DRAM"),
+                                    cluster_rc.front().get().get_per_node_lower_level());
+
   // Initialize operables
   for (champsim::operable& op : env.operable_view()) {
     op.initialize();
   }
-
-  for (auto& ptw : ptws) {
-    auto pos = ptw.get().NAME.find("cpu");
-    assert(pos != std::string::npos);
-    auto cpu_id = std::stoi(ptw.get().NAME.substr(pos + 3, numcores_len));
-    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "PTW"), ptw.get().get_lower_level());
-  }
-
-  for (auto& cache : caches) {
-    auto pos = cache.get().NAME.find("cpu");
-    if (pos != std::string::npos) { // per core L1I/L1D/TLB/PTW
-      auto cpu_id = std::stoi(cache.get().NAME.substr(pos + 3, numcores_len));
-      CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, cache.get().NAME), cache.get().lower_level);
-    } else if ((pos = cache.get().NAME.find("node")) != std::string::npos) { // per node DIR/LLC
-      auto node_id = std::stoi(cache.get().NAME.substr(pos + 4, numnodes_len));
-      CACHE::init_channel_map(CACHE::component_to_idx(node_id, cache.get().NAME), cache.get().lower_level);
-    }
-  }
-
-  for (auto& cpu : cpus) {
-    auto cpu_id = cpu.get().cpu;
-    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_IBUS"), cpu.get().get_l1i_lower_level());
-    CACHE::init_channel_map(CACHE::component_to_idx(cpu_id, "CPU_DBUS"), cpu.get().get_l1d_lower_level());
-  }
-
-  // Innitialize upper channel map
-  for (auto& dir : dirs) {
-    auto node_id = dir.second;
-    CACHE::init_upper_channel_map(CACHE::component_to_idx(node_id, "DRAM"), dir.first.get().lower_level);
-  }
-
-  for (auto& dir : dirs) {
-    for (auto& llc : llcs) {
-      if (llc.second == dir.second) {
-        CACHE::init_upper_channel_map(CACHE::component_to_idx(dir.second, dir.first.get().name()), llc.first.get().lower_level);
-      }
-    }
-  }
-
-  for (auto& cpu : cpus) {
-    auto cpu_id = cpu.get().cpu;
-    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1I"), cpu.get().get_l1i_lower_level());
-    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1D"), cpu.get().get_l1d_lower_level());
-  }
-
-  for (auto& ptw : ptws) {
-    auto cpu_id = std::stoi(ptw.get().NAME.substr(3, numcores_len));
-    CACHE::init_upper_channel_map(CACHE::component_to_idx(cpu_id, "L1D"), ptw.get().get_lower_level());
-  }
+  LOG("INITIALIZATION COMPLETE");
 
   champsim::chrono::clock global_clock;
   std::vector<phase_stats> results;

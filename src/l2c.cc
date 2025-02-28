@@ -16,6 +16,7 @@
 #include "cache_stats.h"
 #include "champsim.h"
 #include "channel.h"
+#include "channel_mapping.h"
 #include "chrono.h"
 #include "deadlock.h"
 #include "instruction.h"
@@ -85,14 +86,14 @@ void CACHE::mshr_and_forward_packet<2>(const CACHE::response_type& resp_pkt, std
     mshr->first.pending_ack -= resp_pkt.ack;
 
     LOG("Remove sharer:", _name(node, NAME), _vaddress(resp_pkt, OFFSET_BITS), _paddress(resp_pkt), mshr->first.tofill_sharers.size(),
-        idx_to_component(resp_pkt.from));
+        champsim::channel_mapping::idx_to_component(resp_pkt.from));
     if (mshr->first.pending_ack == 0) {
       mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
 
       request_type req_pkt;
       req_pkt.to_return = {};
       req_pkt.from = resp_pkt.to;
-      req_pkt.to = component_to_idx(node, "LLC");
+      req_pkt.to = champsim::channel_mapping::component_to_idx(node, "LLC");
 
       req_pkt.asid[0] = mshr->first.asid[0];
       req_pkt.asid[1] = mshr->first.asid[1];
@@ -200,8 +201,8 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
 
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
-  fwd_pkt.from = component_to_idx(ccx, NAME);
-  fwd_pkt.to = component_to_idx(node, "LLC");
+  fwd_pkt.from = champsim::channel_mapping::component_to_idx(ccx, NAME);
+  fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "LLC");
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
   fwd_pkt.asid[1] = handle_pkt.asid[1];
@@ -455,9 +456,10 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
 template <>
 inline void CACHE::finish_packet<2>(const response_type& packet)
 {
-  auto local_idx = component_to_idx(ccx, NAME);
-  CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), _name(node, NAME), _paddress(packet), idx_to_component(packet.from),
-                  idx_to_component(packet.to), _response_name(packet), packet.from, packet.to, local_idx, component_to_idx(ccx, NAME), node, ccx, cpu, NAME);
+  auto local_idx = champsim::channel_mapping::component_to_idx(ccx, NAME);
+  CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), _name(node, NAME), _paddress(packet),
+                  champsim::channel_mapping::idx_to_component(packet.from), champsim::channel_mapping::idx_to_component(packet.to), _response_name(packet),
+                  packet.from, packet.to, local_idx, champsim::channel_mapping::component_to_idx(ccx, NAME), node, ccx, cpu, NAME);
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
 
@@ -467,8 +469,8 @@ inline void CACHE::finish_packet<2>(const response_type& packet)
     assert(0);
   }
 
-  LOG(_name(node, NAME), _recv, _resp, _vaddress(packet, OFFSET_BITS), _paddress(packet), idx_to_component(packet.from), _cache_state(mshr->second),
-      _response_name(packet));
+  LOG(_name(node, NAME), _recv, _resp, _vaddress(packet, OFFSET_BITS), _paddress(packet), champsim::channel_mapping::idx_to_component(packet.from),
+      _cache_state(mshr->second), _response_name(packet));
   mshr_and_forward_packet<2>(packet, mshr);
 }
 
@@ -479,11 +481,11 @@ inline bool CACHE::handle_fill<2>(mshr_entry& mshr)
   for (auto& resp : mshr.first.pending_resps) {
     assert(mshr.first.reqs.front().to_return.size() > static_cast<size_t>(resp.second));
     mshr.first.reqs.front().to_return[resp.second]->push_back(resp.first);
-    CHAMPSIM_ASSERT((lower_return_to_idx(mshr.first.reqs.front().to_return[resp.second])) == (resp.first.to),
-                    "Error: response packet is sent to wrong component", idx_to_component(resp.first.to),
-                    lower_return_to_idx(mshr.first.reqs.front().to_return[resp.second]));
-    LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), idx_to_component(resp.first.to), _cache_state(mshr.second),
-        _response_name(resp.first));
+    CHAMPSIM_ASSERT((champsim::channel_mapping::return_to_idx(mshr.first.reqs.front().to_return[resp.second])).first == (resp.first.to),
+                    "Error: response packet is sent to wrong component", champsim::channel_mapping::idx_to_component(resp.first.to),
+                    champsim::channel_mapping::return_to_idx(mshr.first.reqs.front().to_return[resp.second]).first);
+    LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), champsim::channel_mapping::idx_to_component(resp.first.to),
+        _cache_state(mshr.second), _response_name(resp.first));
   }
   mshr.first.pending_resps.clear();
 
@@ -550,7 +552,7 @@ inline bool CACHE::handle_fill<2>(mshr_entry& mshr)
         retval.event_cycle = current_time;
         retval.to_return = req->to_return;
         LOG("Recycle:", retval.address.slice_upper(OFFSET_BITS), retval.address, request_state_names.at(champsim::to_underlying(retval.req.type_)),
-            idx_to_component(retval.from), idx_to_component(retval.to));
+            champsim::channel_mapping::idx_to_component(retval.from), champsim::channel_mapping::idx_to_component(retval.to));
         coherence_stash.emplace_back(std::move(retval));
       }
       return true;
@@ -578,7 +580,7 @@ inline bool CACHE::handle_fill<2>(mshr_entry& mshr)
       retval.to_return = req->to_return;
       coherence_stash.emplace_back(std::move(retval));
       LOG("Recycle:", retval.address.slice_upper(OFFSET_BITS), retval.address, request_state_names.at(champsim::to_underlying(retval.req.type_)),
-          idx_to_component(retval.from), idx_to_component(retval.to));
+          champsim::channel_mapping::idx_to_component(retval.from), champsim::channel_mapping::idx_to_component(retval.to));
     }
   }
   return mshr.first.finalized;
@@ -635,8 +637,8 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
                                 translate_request_state(handle_pkt.req.type_), hit);
 
   if (hit) {
-    LOG(_name(node, NAME), _recv, _req, _hit, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
-        _cache_state(way->second), _request_name(handle_pkt.req));
+    LOG(_name(node, NAME), _recv, _req, _hit, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
+        champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(way->second), _request_name(handle_pkt.req));
     sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
     response.from = handle_pkt.to;
@@ -675,8 +677,9 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
         break;
       }
       case request_state::PUTX: {
-        CHAMPSIM_ASSERT(way->first.sharers.find(handle_pkt.from) != way->first.sharers.end(), "Error: L2 sharer stale:", idx_to_component(handle_pkt.from),
-                        idx_to_component(handle_pkt.to));
+        CHAMPSIM_ASSERT(way->first.sharers.find(handle_pkt.from) != way->first.sharers.end(),
+                        "Error: L2 sharer stale:", champsim::channel_mapping::idx_to_component(handle_pkt.from),
+                        champsim::channel_mapping::idx_to_component(handle_pkt.to));
         update_cache_line(way, STATE::P, -1, false, false, handle_pkt.from);
         if (way->first.sharers.empty()) {
           way->second.state_ = STATE::MM;
@@ -753,8 +756,8 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
     }
 
     for (auto* ret : handle_pkt.to_return) {
-      LOG(_name(node, NAME), _send, _resp, _vaddress(response, OFFSET_BITS), _paddress(response), idx_to_component(response.to), _cache_state(way->second),
-          _response_name(response));
+      LOG(_name(node, NAME), _send, _resp, _vaddress(response, OFFSET_BITS), _paddress(response), champsim::channel_mapping::idx_to_component(response.to),
+          _cache_state(way->second), _response_name(response));
       ret->push_back(response);
     }
 
@@ -792,9 +795,9 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     }
 
     auto to_allocate = mshr_and_forward_packet<2>(handle_pkt, champsim::cache_block_state{STATE::P});
-    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from),
-        _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()), "[current-req]", _request_name(mshr->first.reqs.front()),
-        "[req-count]", to_allocate.first.pending_reqs.size());
+    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
+        champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()),
+        "[current-req]", _request_name(mshr->first.reqs.front()), "[req-count]", to_allocate.first.pending_reqs.size());
     // COLLECT STATS
     sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.reqs.front().type_), to_allocate.first.cpu});
     *mshr = mshr_type::merge(*mshr, to_allocate);
@@ -839,9 +842,9 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     }
   }
 
-  LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), idx_to_component(handle_pkt.from), "[cur-state]",
-      _cache_state(cur_state), "[to]", _cache_state(to_allocate.second), "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]",
-      to_allocate.first.pending_reqs.size());
+  LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
+      champsim::channel_mapping::idx_to_component(handle_pkt.from), "[cur-state]", _cache_state(cur_state), "[to]", _cache_state(to_allocate.second),
+      "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]", to_allocate.first.pending_reqs.size());
 
   const auto should_replace = (way == set_end);
   if (should_replace) {
@@ -886,9 +889,9 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
       replacement_packet.type_ = request_state::Replacement;
       replacement_packet.pf_metadata = vic_way->first.pf_metadata;
       replacement_packet.response_requested = false;
-      LOG(_name(node, NAME), _send, _req, _vaddress(replacement_packet, OFFSET_BITS), _paddress(replacement_packet), idx_to_component(replacement_packet.from),
-          _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]", vic_way_idx, "[cur-req]",
-          _request_name(to_allocate.first.reqs.front()));
+      LOG(_name(node, NAME), _send, _req, _vaddress(replacement_packet, OFFSET_BITS), _paddress(replacement_packet),
+          champsim::channel_mapping::idx_to_component(replacement_packet.from), _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]",
+          vic_way_idx, "[cur-req]", _request_name(to_allocate.first.reqs.front()));
       bool success = lower_level->add_coh_req(replacement_packet);
       assert(success);
     }
@@ -913,9 +916,9 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
   bool success = true;
   auto msg_type = std::begin(dispatch_pkts);
   for (auto& mshr_pkt : to_allocate.first.pending_reqs) {
-    auto* channel = idx_to_random_upper_channel(mshr_pkt.to);
-    LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), idx_to_component(mshr_pkt.from),
-        idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
+    auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
+    LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
+        champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
     success =
         success
         && (((*msg_type == 0)
@@ -1060,15 +1063,15 @@ long CACHE::cache_operate<2>()
           mshr.first.replacement_idx, mshr.first.reqs.size(), mshr.first.pending_resps.size(), mshr.first.reqs.front().to_return.size(),
           mshr.first.data_promise.has_unknown_readiness());
       for (auto& req : mshr.first.reqs) {
-        LOG(" REQ:", req.address.slice_upper(OFFSET_BITS), req.address, request_state_names.at(champsim::to_underlying(req.type_)), idx_to_component(req.from),
-            idx_to_component(req.to));
+        LOG(" REQ:", req.address.slice_upper(OFFSET_BITS), req.address, request_state_names.at(champsim::to_underlying(req.type_)),
+            champsim::channel_mapping::idx_to_component(req.from), champsim::channel_mapping::idx_to_component(req.to));
       }
       for (auto& resp : mshr.first.pending_resps) {
         LOG(" RESP:", resp.first.address.slice_upper(OFFSET_BITS), resp.first.address, response_state_names.at(champsim::to_underlying(resp.first.type_)),
-            idx_to_component(resp.first.from), idx_to_component(resp.first.to));
+            champsim::channel_mapping::idx_to_component(resp.first.from), champsim::channel_mapping::idx_to_component(resp.first.to));
       }
       for (auto& returned : mshr.first.reqs.front().to_return) {
-        LOG(" RETURNED:", idx_to_component(lower_return_to_idx(returned)));
+        LOG(" RETURNED:", champsim::channel_mapping::idx_to_component(champsim::channel_mapping::return_to_idx(returned).first));
       }
     }
   }

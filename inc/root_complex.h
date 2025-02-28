@@ -29,12 +29,16 @@ public:
 
 private:
   std::vector<channel_type*> upper_levels;
-  channel_type* per_node_lower_level;
-  channel_type* cluster_lower_level{nullptr};
-  std::size_t rq_size;
-  std::size_t wq_size;
-  std::size_t pq_size;
-  std::size_t mshr_size;
+  std::vector<channel_type*> upper_level_out_req;
+  channel_type* per_node_lower_level{nullptr}; // note: store rc->per_node_dir for per_node_rc, rc->global-dram for cluster_rc
+  channel_type* cluster_dir_lower_level{nullptr};
+  channel_type* cluster_dir_lower_level_in_req{nullptr};
+  channel_type* cluster_rc_lower_level{nullptr};
+  channel_type* cluster_rc_lower_level_in_req{nullptr};
+  std::size_t rq_size{64};
+  std::size_t wq_size{64};
+  std::size_t pq_size{64};
+  std::size_t mshr_size{128};
 
 public:
   explicit ROOT_COMPLEX(champsim::rc_builder builder);
@@ -46,18 +50,40 @@ public:
   std::string name() const final { return NAME; }
 
   [[nodiscard]] std::vector<channel_type*>& get_upper_levels() { return upper_levels; }
-  [[nodiscard]] channel_type*& get_per_node_lower_level()
-  {
-    auto make_ref = [](auto& x) {
-      return std::ref<champsim::operable>(x);
-    };
-    std::vector<std::reference_wrapper<champsim::operable>> retval;
-    std::vector<std::reference_wrapper<ROOT_COMPLEX>> root_complexes;
-    std::transform(std::begin(root_complexes), std::end(root_complexes), std::back_inserter(retval), make_ref);
+  [[nodiscard]] std::vector<channel_type*>& get_upper_level_out_req() { return upper_level_out_req; }
+  [[nodiscard]] channel_type*& get_per_node_lower_level() { return per_node_lower_level; }
+  void set_per_node_lower_level(channel_type* ll) { per_node_lower_level = ll; }
+  [[nodiscard]] channel_type*& get_cluster_dir_lower_level() { return cluster_dir_lower_level; }
+  void set_cluster_dir_lower_level(channel_type* ll) { cluster_dir_lower_level = ll; }
+  [[nodiscard]] channel_type*& get_cluster_rc_lower_level() { return cluster_rc_lower_level; }
+  void set_cluster_rc_lower_level(channel_type* ll) { cluster_rc_lower_level = ll; }
+  [[nodiscard]] channel_type*& get_cluster_dir_lower_level_in_req() { return cluster_dir_lower_level_in_req; }
+  void set_cluster_dir_lower_level_in_req(channel_type* ll) { cluster_dir_lower_level_in_req = ll; }
+  [[nodiscard]] channel_type*& get_cluster_rc_lower_level_in_req() { return cluster_rc_lower_level_in_req; }
+  void set_cluster_rc_lower_level_in_req(channel_type* ll) { cluster_rc_lower_level_in_req = ll; }
 
-    return per_node_lower_level;
+  static std::unordered_map<uint32_t, channel_type*>& get_idx_to_channel_map();
+  static std::unordered_map<uint32_t, std::vector<channel_type*>>& get_idx_to_upper_channels_map();
+  static std::unordered_map<channel_type*, uint32_t>& get_channel_to_idx_map();
+  static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_return_map();
+  static std::unordered_map<std::deque<response_type>*, uint32_t>& get_return_to_idx_map();
+
+  static void init_channel_map(uint32_t idx, channel_type* channel)
+  {
+    get_idx_to_channel_map().insert({idx, channel});
+    get_channel_to_idx_map().insert({channel, idx});
+    get_return_to_idx_map().insert({&channel->returned, idx});
+    get_idx_to_return_map().insert({idx, &channel->returned});
   }
-  [[nodiscard]] channel_type*& get_cluster_lower_level() { return cluster_lower_level; }
+  static void init_upper_channel_map(uint32_t idx, channel_type* channel) { get_idx_to_upper_channels_map()[idx].push_back(channel); }
+  static uint32_t component_to_idx(uint32_t id, std::string name);
+  static std::string idx_to_component(uint32_t idx);
+  static uint32_t lower_return_to_idx(std::deque<response_type>* return_queue);
+  static uint32_t lower_channel_to_idx(channel_type* channel);
+  static std::deque<response_type>* idx_to_lower_return(uint32_t idx);
+  static channel_type* idx_to_lower_channel(uint32_t idx);
+  static std::vector<channel_type*> idx_to_upper_channels(uint32_t idx);
+  static channel_type* idx_to_random_upper_channel(uint32_t idx);
 };
 
 #endif

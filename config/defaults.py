@@ -28,9 +28,9 @@ def cache_core_defaults(cpu):
     yield { 'name': cpu.get('DIR'), 'lower_level': cpu.get('DRAM') }
     yield { 'name': cpu.get('STLB'), 'lower_level': cpu.get('PTW') }
     yield { 'name': 'cluster0_L1D', 'lower_level': 'cluster0_LLC' }
-    yield { 'name': 'cluster0_LLC', 'lower_level': 'cluster0_RC' }
-    yield { 'name': 'cluster0_RC', 'lower_level': 'cluster0_DIR' }
-    yield { 'name': 'cluster0_DIR', 'lower_level': 'cluster0_dram' }
+    yield { 'name': 'cluster0_LLC', 'lower_level': 'cluster0_DIR' }
+    yield { 'name': 'cluster0_DIR', 'lower_level': 'cluster0_RC' }
+    yield { 'name': 'cluster0_RC', 'lower_level': 'cluster0_dram' }
 
 def ptw_core_defaults(cpu):
     ''' Generate the lower levels that a default core would expect for each of its PTWs '''
@@ -55,7 +55,6 @@ def list_defaults_for_core(cpu, caches):
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_rc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
-
     )
 
     l1d_members = (
@@ -64,6 +63,13 @@ def list_defaults_for_core(cpu, caches):
         { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_rc', '_queue_factor': 32 },
         { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 }
+    )
+
+    cluster_members = (
+        { '_first_level': True, '_defaults': 'champsim::defaults::default_l1d', '_queue_factor': 32 },
+        { '_defaults': 'champsim::defaults::default_llc', '_queue_factor': 32 },
+        { '_defaults': 'champsim::defaults::default_dir', '_queue_factor': 32 },
+        { '_defaults': 'champsim::defaults::default_rc', '_queue_factor': 32 }
     )
 
     itlb_members = (
@@ -86,7 +92,7 @@ def list_defaults_for_core(cpu, caches):
         map(util.chain, dtlb_path[0], dtlb_members), #DTLB path
         map(connect_translator, icache_path[1], itlb_path[1]), #L1I translation path
         map(connect_translator, dcache_path[1], dtlb_path[1]), #L1D translation path
-        map(util.chain, dcache_cluster_path[0], l1d_members) #L1D cluster path
+        map(util.chain, dcache_cluster_path[0], cluster_members) #L1D cluster path
     )
 
 # Round-Robin recipe from itertools

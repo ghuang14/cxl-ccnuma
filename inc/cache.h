@@ -56,12 +56,6 @@
 #include "util/to_underlying.h" // for to_underlying
 #include "waitable.h"
 
-enum BaseComponent { LLC, DIR, DRAM, L2C, CPU_IBUS, CPU_DBUS, PTW, L1I, L1D, ITLB, DTLB, STLB, NUM_COMPONENTS };
-
-using namespace std::literals::string_view_literals;
-inline constexpr std::array<std::string_view, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type_names{
-    "LLC"sv, "DIR"sv, "DRAM"sv, "L2C"sv, "CPU_IBUS"sv, "CPU_DBUS"sv, "PTW"sv, "L1I"sv, "L1D"sv, "ITLB"sv, "DTLB"sv, "STLB"sv};
-
 class CACHE : public champsim::operable
 {
   enum [[deprecated(
@@ -226,8 +220,10 @@ private:
 
 public:
   std::vector<channel_type*> upper_levels; // note: closer to core
-  channel_type* lower_level;               // note: cache request channel
-  channel_type* lower_translate;           // note: TLB
+  std::vector<channel_type*> upper_level_out_req;
+  channel_type* lower_level; // note: cache request channel
+  channel_type* lower_level_in_req{nullptr};
+  channel_type* lower_translate; // note: TLB
 
   uint32_t cpu = 0;
   uint32_t node = 0;
@@ -254,29 +250,7 @@ public:
   std::deque<mshr_entry> MSHR;
   std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
-  static std::unordered_map<uint32_t, channel_type*>& get_idx_to_channel_map();
-  static std::unordered_map<uint32_t, std::vector<channel_type*>>& get_idx_to_upper_channels_map();
-  static std::unordered_map<channel_type*, uint32_t>& get_channel_to_idx_map();
-  static std::unordered_map<uint32_t, std::deque<response_type>*>& get_idx_to_return_map();
-  static std::unordered_map<std::deque<response_type>*, uint32_t>& get_return_to_idx_map();
   static champsim::cache_view& get_cache_view();
-
-  static void init_channel_map(uint32_t idx, channel_type* channel)
-  {
-    get_idx_to_channel_map().insert({idx, channel});
-    get_channel_to_idx_map().insert({channel, idx});
-    get_return_to_idx_map().insert({&channel->returned, idx});
-    get_idx_to_return_map().insert({idx, &channel->returned});
-  }
-  static void init_upper_channel_map(uint32_t idx, channel_type* channel) { get_idx_to_upper_channels_map()[idx].push_back(channel); }
-  static uint32_t component_to_idx(uint32_t id, std::string name);
-  static std::string idx_to_component(uint32_t idx);
-  static uint32_t lower_return_to_idx(std::deque<response_type>* return_queue);
-  static uint32_t lower_channel_to_idx(channel_type* channel);
-  static std::deque<response_type>* idx_to_lower_return(uint32_t idx);
-  static channel_type* idx_to_lower_channel(uint32_t idx);
-  static std::vector<channel_type*> idx_to_upper_channels(uint32_t idx);
-  static channel_type* idx_to_random_upper_channel(uint32_t idx);
 
   std::deque<response_type>* get_return_queue();
   long operate() final;
@@ -693,124 +667,6 @@ inline champsim::address CACHE::module_address(const mshr_entry& element) const
 {
   auto address = virtual_prefetch ? element.first.v_address : element.first.address;
   return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
-}
-
-inline std::unordered_map<uint32_t, champsim::channel*>& CACHE::get_idx_to_channel_map()
-{
-  static std::unordered_map<uint32_t, channel_type*> map;
-  return map;
-}
-
-inline std::unordered_map<uint32_t, std::vector<champsim::channel*>>& CACHE::get_idx_to_upper_channels_map()
-{
-  static std::unordered_map<uint32_t, std::vector<champsim::channel*>> map;
-  return map;
-}
-
-inline std::unordered_map<champsim::channel*, uint32_t>& CACHE::get_channel_to_idx_map()
-{
-  static std::unordered_map<channel_type*, uint32_t> map;
-  return map;
-}
-
-inline std::unordered_map<uint32_t, std::deque<CACHE::response_type>*>& CACHE::get_idx_to_return_map()
-{
-  static std::unordered_map<uint32_t, std::deque<response_type>*> map;
-  return map;
-}
-
-inline std::unordered_map<std::deque<CACHE::response_type>*, uint32_t>& CACHE::get_return_to_idx_map()
-{
-  static std::unordered_map<std::deque<response_type>*, uint32_t> map;
-  return map;
-}
-
-inline uint32_t CACHE::component_to_idx(uint32_t id, std::string name)
-{
-  static std::unordered_map<std::string, uint32_t> component_map{{{"LLC", BaseComponent::LLC},
-                                                                  {"DIR", BaseComponent::DIR},
-                                                                  {"DRAM", BaseComponent::DRAM},
-                                                                  {"L2C", BaseComponent::L2C},
-                                                                  {"CPU_IBUS", BaseComponent::CPU_IBUS},
-                                                                  {"CPU_DBUS", BaseComponent::CPU_DBUS},
-                                                                  {"PTW", BaseComponent::PTW},
-                                                                  {"L1I", BaseComponent::L1I},
-                                                                  {"L1D", BaseComponent::L1D},
-                                                                  {"ITLB", BaseComponent::ITLB},
-                                                                  {"DTLB", BaseComponent::DTLB},
-                                                                  {"STLB", BaseComponent::STLB}}};
-  for (const auto& pr : component_map) {
-    if (name.find(pr.first) != std::string::npos) {
-      auto retval = pr.second;
-      retval += id * static_cast<uint32_t>(component_map.size());
-      return retval;
-    }
-  }
-  assert(false);
-  return std::numeric_limits<uint32_t>::max();
-}
-
-inline std::string CACHE::idx_to_component(uint32_t idx)
-{
-  static std::array<std::pair<std::string, uint32_t>, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type{{
-      {"LLC", BaseComponent::LLC},
-      {"DIR", BaseComponent::DIR},
-      {"DRAM", BaseComponent::DRAM},
-      {"L2C", BaseComponent::L2C},
-      {"CPU_IBUS", BaseComponent::CPU_IBUS},
-      {"CPU_DBUS", BaseComponent::CPU_DBUS},
-      {"PTW", BaseComponent::PTW},
-      {"L1I", BaseComponent::L1I},
-      {"L1D", BaseComponent::L1D},
-      {"ITLB", BaseComponent::ITLB},
-      {"DTLB", BaseComponent::DTLB},
-      {"STLB", BaseComponent::STLB},
-  }};
-  static constexpr uint32_t per_node_component = 3;
-  static constexpr uint32_t per_ccx_component = 1;
-  uint32_t id = idx / static_cast<uint32_t>(component_type.size());
-  uint32_t component = idx % static_cast<uint32_t>(component_type.size());
-  return ((component < per_node_component) ? "node" : (component < per_node_component + per_ccx_component ? "ccx" : "cpu")) + std::to_string(id) + "_"
-         + component_type.at(component).first;
-}
-
-inline uint32_t CACHE::lower_return_to_idx(std::deque<response_type>* return_queue)
-{
-  assert(get_return_to_idx_map().find(return_queue) != get_return_to_idx_map().end());
-  return get_return_to_idx_map().at(return_queue);
-}
-
-inline uint32_t CACHE::lower_channel_to_idx(champsim::channel* channel)
-{
-  assert(get_channel_to_idx_map().find(channel) != get_channel_to_idx_map().end());
-  return get_channel_to_idx_map().at(channel);
-}
-
-inline std::deque<CACHE::response_type>* CACHE::idx_to_lower_return(uint32_t idx)
-{
-  CHAMPSIM_ASSERT(get_idx_to_return_map().find(idx) != get_idx_to_return_map().end(), idx, idx_to_component(idx));
-  return get_idx_to_return_map().at(idx);
-}
-
-inline champsim::channel* CACHE::idx_to_lower_channel(uint32_t idx)
-{
-  CHAMPSIM_ASSERT(get_idx_to_channel_map().find(idx) != get_idx_to_channel_map().end(), idx, idx_to_component(idx));
-  return get_idx_to_channel_map().at(idx);
-}
-
-inline std::vector<champsim::channel*> CACHE::idx_to_upper_channels(uint32_t idx)
-{
-  CHAMPSIM_ASSERT(get_idx_to_upper_channels_map().find(idx) != get_idx_to_upper_channels_map().end(), idx, idx_to_component(idx));
-  return get_idx_to_upper_channels_map().at(idx);
-}
-
-inline champsim::channel* CACHE::idx_to_random_upper_channel(uint32_t idx)
-{
-  static std::atomic<int> counter{0};
-  auto size_ = idx_to_upper_channels(idx).size();
-  assert(size_ > 0);
-  auto cur = counter.fetch_add(1);
-  return idx_to_upper_channels(idx)[cur % size_];
 }
 
 inline champsim::cache_view& CACHE::get_cache_view() { return champsim::cache_view::get_instance(); }

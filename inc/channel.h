@@ -160,6 +160,7 @@ public:
 
   channel() = default;
   channel(std::size_t rq_size, std::size_t pq_size, std::size_t wq_size, champsim::data::bits offset_bits, bool match_offset);
+  channel(const channel& chan) : channel(chan.RQ_SIZE, chan.PQ_SIZE, chan.WQ_SIZE, chan.OFFSET_BITS, chan.match_offset_bits){};
 
   bool add_rq(const request_type& packet);
   bool add_wq(const request_type& packet);
@@ -174,6 +175,8 @@ public:
   [[nodiscard]] std::size_t wq_size() const;
   [[nodiscard]] std::size_t pq_size() const;
   [[nodiscard]] std::size_t coh_size() const;
+  [[nodiscard]] champsim::data::bits offset_bits() const;
+  [[nodiscard]] bool get_match_offset_bits() const;
 
   void check_collision();
 };

@@ -219,3 +219,7 @@ std::size_t champsim::channel::wq_size() const { return WQ_SIZE; }
 std::size_t champsim::channel::pq_size() const { return PQ_SIZE; }
 
 std::size_t champsim::channel::coh_size() const { return COH_REQ_SIZE; }
+
+champsim::data::bits champsim::channel::offset_bits() const { return OFFSET_BITS; }
+
+bool champsim::channel::get_match_offset_bits() const { return match_offset_bits; }

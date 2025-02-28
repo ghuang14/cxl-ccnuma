@@ -25,6 +25,7 @@
 #include "cache.h"
 #include "champsim.h"
 #include "channel.h"
+#include "channel_mapping.h"
 #include "deadlock.h"
 #include "instruction.h"
 #include "logger.hpp"
@@ -174,11 +175,11 @@ long DRAM_CHANNEL::finish_dbus_request()
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
     // assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
-    response.from = CACHE::component_to_idx(node, "DRAM");
+    response.from = champsim::channel_mapping::component_to_idx(node, "DRAM");
     for (auto* ret : active_request->pkt->value().to_return) {
-      response.to = CACHE::lower_return_to_idx(ret);
+      response.to = champsim::channel_mapping::return_to_idx(ret).first;
       LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
-          CACHE::idx_to_component(response.from), CACHE::idx_to_component(response.to));
+          champsim::channel_mapping::idx_to_component(response.from), champsim::channel_mapping::idx_to_component(response.to));
       ret->push_back(response);
     }
 
@@ -488,9 +489,9 @@ void DRAM_CHANNEL::check_read_collision()
                                rq_it->value().instr_depend_on_me};
         assert(rq_it->value().type_ == request_type::MEM_READ);
         response.type_ = response_type::MEMORY_DATA;
-        response.from = CACHE::component_to_idx(node, "DRAM");
+        response.from = champsim::channel_mapping::component_to_idx(node, "DRAM");
         for (auto* ret : rq_it->value().to_return) {
-          response.to = CACHE::lower_return_to_idx(ret);
+          response.to = champsim::channel_mapping::return_to_idx(ret).first;
           ret->push_back(response);
         }
 

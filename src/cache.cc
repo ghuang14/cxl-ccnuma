@@ -27,6 +27,7 @@
 
 #include "bandwidth.h"
 #include "champsim.h"
+#include "channel_mapping.h"
 #include "chrono.h"
 #include "deadlock.h"
 #include "instruction.h"
@@ -221,15 +222,15 @@ std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<requ
                              || req.type_ == request_state::TRANSLATION || req.type_ == request_state::MEMORY_READ || req.type_ == request_state::UPGRADE
                              || req.type_ == request_state::Fwd_GETS || req.type_ == request_state::Fwd_GETX);
     const auto send_to_coh = (req.type_ == request_state::INV || req.type_ == request_state::Replacement);
-    auto* channel = idx_to_lower_channel(req.from);
+    auto* channel = champsim::channel_mapping::idx_to_channel(req.from, req.to);
     send_to_pq ? (pq_count++) : (send_to_rq ? (rq_count++) : (send_to_wq ? (wq_count++) : static_cast<int>(true)));
     ret.first = ret.first && (send_to_pq || send_to_rq || send_to_wq || send_to_coh)
                 && ((send_to_pq ? (channel->pq_occupancy() + pq_count <= channel->pq_size())
                                 : (send_to_rq ? (channel->rq_occupancy() + rq_count <= channel->rq_size())
                                               : (send_to_wq ? (channel->wq_occupancy() + wq_count <= channel->wq_size()) : true))));
     if (!ret.first) {
-      LOG("Stall", req.address, idx_to_component(req.from), idx_to_component(req.to), request_state_names.at(champsim::to_underlying(req.type_)),
-          channel->pq_occupancy(), channel->rq_occupancy(), channel->wq_occupancy());
+      LOG("Stall", req.address, champsim::channel_mapping::idx_to_component(req.from), champsim::channel_mapping::idx_to_component(req.to),
+          request_state_names.at(champsim::to_underlying(req.type_)), channel->pq_occupancy(), channel->rq_occupancy(), channel->wq_occupancy());
       ret.second.clear();
       break;
     }
@@ -353,7 +354,7 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
     for (auto* ret : handle_pkt.to_return) {
-      response.from = component_to_idx(cpu, NAME);
+      response.from = champsim::channel_mapping::component_to_idx(cpu, NAME);
       response.type_ = response_state::None;
       ret->push_back(response);
     }
@@ -376,7 +377,7 @@ auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::p
 
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
-  fwd_pkt.from = component_to_idx(cpu, NAME);
+  fwd_pkt.from = champsim::channel_mapping::component_to_idx(cpu, NAME);
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
   fwd_pkt.asid[1] = handle_pkt.asid[1];
@@ -751,7 +752,7 @@ void CACHE::finish_packet(const response_type& packet)
   if (mshr->first.reqs.front().response_requested) {
     response_type response{packet.address, mshr->first.v_address, packet.data, packet.pf_metadata, mshr->first.instr_depend_on_me};
     for (auto* ret : mshr->first.reqs.front().to_return) {
-      response.from = component_to_idx(cpu, NAME);
+      response.from = champsim::channel_mapping::component_to_idx(cpu, NAME);
       response.type_ = response_state::None;
       ret->push_back(response);
     }
@@ -801,7 +802,7 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
 {
   if (!q_entry.translate_issued && !q_entry.is_translated) {
     request_type fwd_pkt;
-    fwd_pkt.from = component_to_idx(cpu, NAME);
+    fwd_pkt.from = champsim::channel_mapping::component_to_idx(cpu, NAME);
     fwd_pkt.asid[0] = q_entry.asid[0];
     fwd_pkt.asid[1] = q_entry.asid[1];
     fwd_pkt.type_ = request_state::LOAD;

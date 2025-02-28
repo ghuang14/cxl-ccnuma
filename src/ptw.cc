@@ -23,6 +23,7 @@
 
 #include "cache.h"
 #include "champsim.h"
+#include "channel_mapping.h"
 #include "deadlock.h"
 #include "instruction.h"
 #include "logger.hpp"
@@ -71,7 +72,7 @@ auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type*)
   fwd_mshr.address = champsim::address{champsim::splice(champsim::page_number{walk_init.ptw_addr}, champsim::page_offset{walk_offset})};
   fwd_mshr.v_address = handle_pkt.address;
   if (handle_pkt.response_requested) {
-    LOG(handle_pkt.address, CACHE::idx_to_component(handle_pkt.from));
+    LOG(handle_pkt.address, champsim::channel_mapping::idx_to_component(handle_pkt.from));
     fwd_mshr.to_return = handle_pkt.to_return;
   }
 
@@ -115,8 +116,8 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.is_translated = true;
   packet.type_ = request_type::TRANSLATION;
   packet.to_return = {&lower_level->returned};
-  packet.from = CACHE::component_to_idx(packet.cpu, "PTW");
-  packet.to = CACHE::component_to_idx(packet.cpu, "L1D");
+  packet.from = champsim::channel_mapping::component_to_idx(packet.cpu, "PTW");
+  packet.to = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
 
   bool success = lower_level->add_rq(packet);
   if (success) {
