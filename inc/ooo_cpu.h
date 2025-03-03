@@ -82,6 +82,8 @@ struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {
 // cpu
 class O3_CPU : public champsim::operable
 {
+  std::map<uint64_t, uint64_t> time_stats;
+
 public:
   uint32_t cpu = 0;
 

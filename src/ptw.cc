@@ -115,6 +115,7 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.asid[1] = source.asid[1];
   packet.is_translated = true;
   packet.type_ = request_type::TRANSLATION;
+  packet.coh_access_id = CACHE::get_unique_id();
   packet.to_return = {&lower_level->returned};
   packet.from = champsim::channel_mapping::component_to_idx(packet.cpu, "PTW");
   packet.to = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");

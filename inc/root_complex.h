@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 #include "address.h"
 #include "channel.h"
@@ -28,8 +29,8 @@ public:
   std::string NAME{};
 
 private:
-  std::vector<channel_type*> upper_levels;
-  std::vector<channel_type*> upper_level_out_req;
+  std::unordered_map<uint32_t, channel_type*> upper_levels;
+  std::unordered_map<uint32_t, channel_type*> upper_level_out_req;
   channel_type* per_node_lower_level{nullptr}; // note: store rc->per_node_dir for per_node_rc, rc->global-dram for cluster_rc
   channel_type* cluster_dir_lower_level{nullptr};
   channel_type* cluster_dir_lower_level_in_req{nullptr};
@@ -47,10 +48,15 @@ public:
   void begin_phase() final;
   void end_phase(unsigned cpu) final;
   void print_deadlock() final;
+  template <bool cluster>
+  void finish_packet(const response_type& pkt);
+
+  template <bool cluster>
+  bool forward_packet(const request_type& pkt, const int& req_type);
   std::string name() const final { return NAME; }
 
-  [[nodiscard]] std::vector<channel_type*>& get_upper_levels() { return upper_levels; }
-  [[nodiscard]] std::vector<channel_type*>& get_upper_level_out_req() { return upper_level_out_req; }
+  [[nodiscard]] std::unordered_map<uint32_t, channel_type*>& get_upper_levels() { return upper_levels; }
+  [[nodiscard]] std::unordered_map<uint32_t, channel_type*>& get_upper_level_out_req() { return upper_level_out_req; }
   [[nodiscard]] channel_type*& get_per_node_lower_level() { return per_node_lower_level; }
   void set_per_node_lower_level(channel_type* ll) { per_node_lower_level = ll; }
   [[nodiscard]] channel_type*& get_cluster_dir_lower_level() { return cluster_dir_lower_level; }

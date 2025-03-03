@@ -128,8 +128,11 @@ long DRAM_CHANNEL::operate()
     for (auto& entry : RQ) {
       if (entry.has_value()) {
         response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
-        for (auto* ret : entry.value().to_return) {
-          ret->push_back(response);
+        for (auto pr : entry->prs) {
+          response.from = pr.second;
+          response.to = pr.first;
+          auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
+          channel->returned.push_back(response);
         }
 
         ++progress;
@@ -140,8 +143,11 @@ long DRAM_CHANNEL::operate()
     for (auto& entry : WQ) {
       if (entry.has_value()) {
         response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
-        for (auto* ret : entry.value().to_return) {
-          ret->push_back(response);
+        for (auto pr : entry->prs) {
+          response.from = pr.second;
+          response.to = pr.first;
+          auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
+          channel->returned.push_back(response);
         }
         ++progress;
       }
@@ -175,12 +181,13 @@ long DRAM_CHANNEL::finish_dbus_request()
       LOG("Warn: unexpected request type:", dram_req_state_names.at(champsim::to_underlying(active_request->pkt->value().type_)));
     }
     // assert(active_request->pkt->value().to == CACHE::component_to_idx(0, "DRAM"));
-    response.from = champsim::channel_mapping::component_to_idx(node, "DRAM");
-    for (auto* ret : active_request->pkt->value().to_return) {
-      response.to = champsim::channel_mapping::return_to_idx(ret).first;
+    for (auto pr : active_request->pkt->value().prs) {
+      response.from = pr.second;
+      response.to = pr.first;
       LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           champsim::channel_mapping::idx_to_component(response.from), champsim::channel_mapping::idx_to_component(response.to));
-      ret->push_back(response);
+      auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
+      channel->returned.push_back(response);
     }
 
     active_request->valid = false;
@@ -489,10 +496,11 @@ void DRAM_CHANNEL::check_read_collision()
                                rq_it->value().instr_depend_on_me};
         assert(rq_it->value().type_ == request_type::MEM_READ);
         response.type_ = response_type::MEMORY_DATA;
-        response.from = champsim::channel_mapping::component_to_idx(node, "DRAM");
-        for (auto* ret : rq_it->value().to_return) {
-          response.to = champsim::channel_mapping::return_to_idx(ret).first;
-          ret->push_back(response);
+        for (auto pr : rq_it->value().prs) {
+          response.from = pr.second;
+          response.to = pr.first;
+          auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
+          channel->returned.push_back(response);
         }
 
         rq_it->reset();
@@ -502,11 +510,14 @@ void DRAM_CHANNEL::check_read_collision()
       else if (auto found = std::find_if(std::begin(RQ), rq_it, checker); found != rq_it) {
         auto instr_copy = std::move(found->value().instr_depend_on_me);
         auto ret_copy = std::move(found->value().to_return);
+        auto req_copy = std::move(found->value().prs);
 
         std::set_union(std::begin(instr_copy), std::end(instr_copy), std::begin(rq_it->value().instr_depend_on_me), std::end(rq_it->value().instr_depend_on_me),
                        std::back_inserter(found->value().instr_depend_on_me));
         std::set_union(std::begin(ret_copy), std::end(ret_copy), std::begin(rq_it->value().to_return), std::end(rq_it->value().to_return),
                        std::back_inserter(found->value().to_return));
+        std::set_union(std::begin(req_copy), std::end(req_copy), std::begin(rq_it->value().prs), std::end(rq_it->value().prs),
+                       std::back_inserter(found->value().prs));
 
         rq_it->reset();
 
@@ -515,11 +526,14 @@ void DRAM_CHANNEL::check_read_collision()
       else if (found = std::find_if(std::next(rq_it), std::end(RQ), checker); found != std::end(RQ)) {
         auto instr_copy = std::move(found->value().instr_depend_on_me);
         auto ret_copy = std::move(found->value().to_return);
+        auto req_copy = std::move(found->value().prs);
 
         std::set_union(std::begin(instr_copy), std::end(instr_copy), std::begin(rq_it->value().instr_depend_on_me), std::end(rq_it->value().instr_depend_on_me),
                        std::back_inserter(found->value().instr_depend_on_me));
         std::set_union(std::begin(ret_copy), std::end(ret_copy), std::begin(rq_it->value().to_return), std::end(rq_it->value().to_return),
                        std::back_inserter(found->value().to_return));
+        std::set_union(std::begin(req_copy), std::end(req_copy), std::begin(rq_it->value().prs), std::end(rq_it->value().prs),
+                       std::back_inserter(found->value().prs));
 
         rq_it->reset();
       } else {
@@ -548,7 +562,7 @@ void MEMORY_CONTROLLER::initiate_requests()
 }
 
 DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::request_type& req)
-    : from(req.from), to(req.to), pf_metadata(req.pf_metadata), address(req.address), v_address(req.v_address), data(req.data),
+    : prs(1, {req.from, req.to}), pf_metadata(req.pf_metadata), address(req.address), v_address(req.v_address), data(req.data),
       instr_depend_on_me(req.instr_depend_on_me), to_return({}),
       type_((req.type_ == champsim::channel::request_type::MEMORY_READ || req.type_ == champsim::channel::request_type::TRANSLATION
              || req.type_ == champsim::channel::request_type::LOAD || req.type_ == champsim::channel::request_type::PREFETCH

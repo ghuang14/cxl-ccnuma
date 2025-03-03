@@ -145,6 +145,13 @@ public:
   using cache_line = std::pair<BLOCK, STATE>;
   using mshr_entry = std::pair<mshr_type, STATE>;
 
+public:
+  static uint64_t get_unique_id()
+  {
+    static std::atomic<uint64_t> unique_id{1};
+    return unique_id.fetch_add(1);
+  }
+
 private:
   template <int level>
   bool try_hit(const tag_lookup_type& handle_pkt);
@@ -227,7 +234,6 @@ public:
 
   uint32_t cpu = 0;
   uint32_t node = 0;
-  uint32_t ccx = 0;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
   uint32_t STORE_BUFFER_SIZE = 12; // note: skylake LFB size

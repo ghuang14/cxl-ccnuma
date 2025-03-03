@@ -17,4 +17,4 @@ def filter_lines(input_file, output_file, keyword):
     except Exception as e:
         print(f"发生错误: {e}")
 
-filter_lines('Log-140737474044864.log', 'Log.log', '0x7fbdf83ce0')
+filter_lines('Log-140737474040768.log', 'Log-1.log', '0x6d0c2510')

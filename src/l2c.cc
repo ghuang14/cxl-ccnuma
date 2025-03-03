@@ -201,7 +201,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
 
   request_type fwd_pkt;
   fwd_pkt.to_return = {&lower_level->returned};
-  fwd_pkt.from = champsim::channel_mapping::component_to_idx(ccx, NAME);
+  fwd_pkt.from = champsim::channel_mapping::component_to_idx(cpu, NAME);
   fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "LLC");
 
   fwd_pkt.asid[0] = handle_pkt.asid[0];
@@ -456,10 +456,10 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
 template <>
 inline void CACHE::finish_packet<2>(const response_type& packet)
 {
-  auto local_idx = champsim::channel_mapping::component_to_idx(ccx, NAME);
+  auto local_idx = champsim::channel_mapping::component_to_idx(cpu, NAME);
   CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), _name(node, NAME), _paddress(packet),
                   champsim::channel_mapping::idx_to_component(packet.from), champsim::channel_mapping::idx_to_component(packet.to), _response_name(packet),
-                  packet.from, packet.to, local_idx, champsim::channel_mapping::component_to_idx(ccx, NAME), node, ccx, cpu, NAME);
+                  packet.from, packet.to, local_idx, champsim::channel_mapping::component_to_idx(cpu, NAME), node, cpu, NAME);
 
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
 
@@ -816,6 +816,13 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
   } else {
     way = std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return matcher(x); });
     assert(way != set_end && way->first.pending_replacement == 1); // probably we have cache line with the same addr and both in state::I
+  }
+
+  const auto pending_replacement = way != set_end && way->first.pending_replacement != 0;
+  if (pending_replacement) {
+    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :4)
+    CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
+    return false;
   }
 
   auto cur_state = (way == set_end) ? champsim::cache_block_state{STATE::I} : way->second;

@@ -112,11 +112,33 @@ public:
     }
     idx -= per_cluster_component;
     static constexpr uint32_t per_node_component = 4; // LLC/RC/DRAM/DIR
-    static constexpr uint32_t per_ccx_component = 1;
     uint32_t id = idx / static_cast<uint32_t>(component_type.size());
     uint32_t component = idx % static_cast<uint32_t>(component_type.size());
-    return ((component < per_node_component) ? "node" : (component < per_node_component + per_ccx_component ? "ccx" : "cpu")) + std::to_string(id) + "_"
-           + component_type.at(component).first;
+    return ((component < per_node_component) ? "node" : "cpu") + std::to_string(id) + "_" + component_type.at(component).first;
+  }
+
+  inline static uint32_t idx_to_node_id(uint32_t idx)
+  {
+    static std::array<std::pair<std::string, uint32_t>, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type{{
+        {"DIR", BaseComponent::DIR},
+        {"RC", BaseComponent::RC},
+        {"DRAM", BaseComponent::DRAM},
+        {"LLC", BaseComponent::LLC},
+        {"L2C", BaseComponent::L2C},
+        {"CPU", BaseComponent::CPU},
+        {"PTW", BaseComponent::PTW},
+        {"L1I", BaseComponent::L1I},
+        {"L1D", BaseComponent::L1D},
+        {"ITLB", BaseComponent::ITLB},
+        {"DTLB", BaseComponent::DTLB},
+        {"STLB", BaseComponent::STLB},
+    }};
+    static constexpr uint32_t per_cluster_component = 3; // DIR/RC/DRAM
+    if (idx < per_cluster_component) {
+      return std::numeric_limits<uint32_t>::max();
+    }
+    idx -= per_cluster_component;
+    return idx / static_cast<uint32_t>(component_type.size());
   }
 
   static void init_channel_map(uint32_t from, uint32_t to, channel* channel)
@@ -127,7 +149,25 @@ public:
   }
   static channel* idx_to_channel(uint32_t from, uint32_t to)
   {
-    CHAMPSIM_ASSERT(get_instance().idx_to_channel_map_.find({from, to}) != get_instance().idx_to_channel_map_.end(), from, to);
+    if (get_instance().idx_to_channel_map_.find({from, to}) == get_instance().idx_to_channel_map_.end()) {
+      // need to redirect channel
+      // redirect per_node_LLC -> cluster_DIR / cluster_DIR -> per_node_LLC / cluster_DIR -> cluster_DRAM
+      const auto src_dir = component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR") == from;
+      const auto dst_dir = component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR") == to;
+      CHAMPSIM_ASSERT(src_dir || dst_dir, from, to, idx_to_component(from), idx_to_component(to));
+      if (src_dir) {
+        if (to == component_to_idx(std::numeric_limits<uint32_t>::max(), "DRAM")) {
+          return get_instance().idx_to_channel_map_.at({from, component_to_idx(std::numeric_limits<uint32_t>::max(), "RC")});
+        }
+        auto node_id = idx_to_node_id(to);
+        CHAMPSIM_ASSERT(node_id != std::numeric_limits<uint32_t>::max(), to, idx_to_component(from), idx_to_component(to));
+        return get_instance().idx_to_channel_map_.at({from, component_to_idx(node_id, "RC")});
+      }
+
+      auto node_id = idx_to_node_id(from);
+      CHAMPSIM_ASSERT(node_id != std::numeric_limits<uint32_t>::max(), to, idx_to_component(from), idx_to_component(to));
+      return get_instance().idx_to_channel_map_.at({from, component_to_idx(node_id, "RC")});
+    }
     return get_instance().idx_to_channel_map_.at({from, to});
   }
   static std::pair<uint32_t, uint32_t> channel_to_idx(channel* channel)

@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -94,7 +95,7 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
   uint64_t livelock_period{100000};
   uint64_t livelock_timer{0};
   //                                   die | critical | warning
-  std::vector<double> livelock_threshold{0.01, 0.02, 0.05};
+  std::vector<double> livelock_threshold{0.001, 0.002, 0.005};
   std::vector<uint64_t> livelock_instr(std::size(env.cpu_view()), 0);
 
   // Perform phase
@@ -128,7 +129,7 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
               fmt::print("{} CPU {} critical: IPC {:.5g} < {:.5g}\n", phase_name, cpu.cpu, livelock_ipc, *thres);
             else
               fmt::print("{} CPU {} warning: IPC {:.5g} < {:.5g}\n", phase_name, cpu.cpu, livelock_ipc, *thres);
-
+            LOG("Livelock detected", cpu.cpu, livelock_ipc, *thres);
             break;
           }
         }
@@ -138,6 +139,7 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
     }
 
     if (stalled_cycle >= DEADLOCK_CYCLE || livelock_trigger) {
+      LOG("Deadlock detected", stalled_cycle, livelock_trigger);
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
       abort();
     }
@@ -317,6 +319,8 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   CHAMPSIM_ASSERT(cluster_dram.size() == 1, "Unexpected DRAM component size", cluster_dram.front().get().NAME, cluster_dram.size());
   CHAMPSIM_ASSERT(cluster_llc.size() == 1, "Unexpected LLC component size", cluster_llc.front().get().NAME, cluster_llc.size());
 
+  default_vmem->set_dram(&cluster_dram.front().get());
+
   std::sort(std::begin(dtlbs), std::end(dtlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(itlbs), std::end(itlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(stlbs), std::end(stlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
@@ -413,7 +417,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
       for (auto& rc : per_node_rcs) {
         if (rc.second == llc.second) {
           auto* new_channel = new champsim::channel(*template_channel);
-          rc.first.get().get_upper_level_out_req().push_back(new_channel);
+          rc.first.get().get_upper_level_out_req().insert({channel_mapping::component_to_idx(rc.second, "LLC"), new_channel});
           llc.first.get().lower_level_in_req = new_channel;
           break;
         }
@@ -444,12 +448,21 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     }
   }
   {
+    // reconf RC first upper_channel
+    auto* default_channel = cluster_rc.front().get().get_upper_levels().begin()->second;
+    cluster_rc.front().get().get_upper_levels().clear();
+    cluster_rc.front().get().get_upper_levels().insert({channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"), default_channel});
+    for (auto& rc : per_node_rcs) {
+      default_channel = rc.first.get().get_upper_levels().begin()->second;
+      rc.first.get().get_upper_levels().clear();
+      rc.first.get().get_upper_levels().insert({channel_mapping::component_to_idx(rc.second, "DIR"), default_channel});
+    }
     // per_node_RC -> cluster_RC
     auto* template_channel = channel_reconf::get_template_channel("cluster0_DIR", "cluster0_RC");
     for (auto& rc : per_node_rcs) {
       auto* new_channel = new champsim::channel(*template_channel);
       rc.first.get().set_cluster_rc_lower_level(new_channel);
-      cluster_rc.front().get().get_upper_levels().push_back(new_channel);
+      cluster_rc.front().get().get_upper_levels().insert({channel_mapping::component_to_idx(rc.second, "RC"), new_channel});
     }
   }
   {
@@ -457,7 +470,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     auto* template_channel = channel_reconf::get_template_channel("LLC", "RC");
     for (auto& rc : per_node_rcs) {
       auto* new_channel = new champsim::channel(*template_channel);
-      cluster_rc.front().get().get_upper_level_out_req().push_back(new_channel);
+      cluster_rc.front().get().get_upper_level_out_req().insert({channel_mapping::component_to_idx(rc.second, "RC"), new_channel});
       rc.first.get().set_cluster_rc_lower_level_in_req(new_channel);
     }
   }

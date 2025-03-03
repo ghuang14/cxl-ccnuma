@@ -17,6 +17,7 @@
 #include "ooo_cpu.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <numeric>
@@ -29,6 +30,7 @@
 #include "channel_mapping.h"
 #include "deadlock.h"
 #include "instruction.h"
+#include "macro.hpp"
 #include "util/span.h"
 
 std::chrono::seconds elapsed_time();
@@ -517,6 +519,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     auto q_entry = std::find_if_not(std::begin(LQ), std::end(LQ), [](const auto& lq_entry) { return lq_entry.has_value(); });
     assert(q_entry != std::end(LQ));
     q_entry->emplace(smem, instr.instr_id, instr.ip, instr.asid); // add it to the load queue
+    time_stats.insert({instr.instr_id, current_time.time_since_epoch() / clock_period});
 
     // Check for forwarding
     auto sq_it = std::max_element(std::begin(SQ), std::end(SQ), [smem](const auto& lhs, const auto& rhs) {
@@ -620,6 +623,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
     fmt::print("[SQ] {} instr_id: {} vaddr: {:x}\n", __func__, data_packet.instr_id, data_packet.v_address);
   }
 
+  // LOG(name(), cpu, "LSQ", "complete_store", data_packet.instr_id, data_packet.v_address);
   return L1D_bus.issue_write(data_packet);
 }
 
@@ -637,6 +641,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
     fmt::print("[LQ] {} instr_id: {} vaddr: {:#x}\n", __func__, data_packet.instr_id, data_packet.v_address);
   }
 
+  // LOG(name(), cpu, "LSQ", "execute_load", data_packet.instr_id, data_packet.v_address);
   return L1D_bus.issue_read(data_packet);
 }
 
@@ -699,8 +704,15 @@ long O3_CPU::handle_memory_return()
 
   auto l1d_it = std::begin(L1D_bus.lower_level->returned);
   for (champsim::bandwidth l1d_bw{L1D_BANDWIDTH}; l1d_bw.has_remaining() && l1d_it != std::end(L1D_bus.lower_level->returned); l1d_bw.consume(), ++l1d_it) {
+    // LOG(name(), cpu, "L1D", "handle_memory_return", l1d_it->v_address, l1d_it->address);
     for (auto& lq_entry : LQ) {
       if (lq_entry.has_value() && lq_entry->fetch_issued && champsim::block_number{lq_entry->virtual_address} == champsim::block_number{l1d_it->v_address}) {
+        // assert(time_stats.find(lq_entry->instr_id) != time_stats.end());
+        // auto start = time_stats.at(lq_entry->instr_id);
+        // auto duration_ = current_time.time_since_epoch() / clock_period - start;
+        // time_stats.at(lq_entry->instr_id) = duration_;
+        // LOG(name(), cpu, "L1D", "handle_lq_entry [ins_id_fin]", lq_entry->instr_id, lq_entry->virtual_address, l1d_it->address,
+        //     current_time.time_since_epoch().count(), duration_, "ns.");
         lq_entry->finish(std::begin(ROB), std::end(ROB));
         lq_entry.reset();
         ++progress;
@@ -843,6 +855,7 @@ bool CacheBus::issue_read(request_type data_packet)
   data_packet.cpu = cpu;
   data_packet.type_ = request_type::LOAD;
   data_packet.to_return = {&lower_level->returned};
+  data_packet.coh_access_id = CACHE::get_unique_id();
 
   bool ret = lower_level->add_rq(data_packet);
 
@@ -856,6 +869,7 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.cpu = cpu;
   data_packet.type_ = request_type::WRITE;
   data_packet.response_requested = false;
+  data_packet.coh_access_id = CACHE::get_unique_id();
 
   bool ret = lower_level->add_wq(data_packet);
 

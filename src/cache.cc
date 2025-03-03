@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
+#include <limits>
 #include <numeric>
 #include <regex>
 #include <fmt/core.h>
@@ -42,7 +43,7 @@ CACHE::CACHE(CACHE&& other)
 
       upper_levels(std::move(other.upper_levels)), lower_level(std::move(other.lower_level)), lower_translate(std::move(other.lower_translate)),
 
-      cpu(other.cpu), node(other.node), ccx(other.ccx), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE),
+      cpu(other.cpu), node(other.node), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE),
       PQ_SIZE(other.PQ_SIZE), HIT_LATENCY(other.HIT_LATENCY), FILL_LATENCY(other.FILL_LATENCY), OFFSET_BITS(other.OFFSET_BITS), block(std::move(other.block)),
       sharer_list(std::move(other.sharer_list)), MAX_TAG(other.MAX_TAG), MAX_FILL(other.MAX_FILL), prefetch_as_load(other.prefetch_as_load),
       match_offset_bits(other.match_offset_bits), virtual_prefetch(other.virtual_prefetch), pref_activate_mask(std::move(other.pref_activate_mask)),
@@ -67,7 +68,6 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
 
   this->cpu = other.cpu;
   this->node = other.node;
-  this->ccx = other.ccx;
   this->NAME = std::move(other.NAME);
   this->NUM_SET = other.NUM_SET;
   this->NUM_WAY = other.NUM_WAY;
@@ -123,10 +123,25 @@ CACHE::mshr_entry CACHE::mshr_type::merge(mshr_entry predecessor, mshr_entry suc
   std::copy(std::begin(predecessor.first.reqs), std::end(predecessor.first.reqs), std::back_inserter(merged_req));
   std::copy(std::begin(successor.first.reqs), std::end(successor.first.reqs), std::back_inserter(merged_req));
 
+  LOG("Printing merged_reqs...", predecessor.first.address);
+  LOG("Predecessor reqs:");
+  for (const auto& req : predecessor.first.reqs) {
+    LOG(req.address, req.v_address, req.data, req.instr_id, req.ip, _request_name(req));
+  }
+  LOG("Successor reqs:");
+  for (const auto& req : successor.first.reqs) {
+    LOG(req.address, req.v_address, req.data, req.instr_id, req.ip, _request_name(req));
+  }
+  LOG("Merged reqs:");
+  for (const auto& req : merged_req) {
+    LOG(req.address, req.v_address, req.data, req.instr_id, req.ip, _request_name(req));
+  }
+  LOG("Printing merged_reqs finished...");
+
   assert(!successor.first.reqs.empty() && !predecessor.first.reqs.empty());
 
   CHAMPSIM_ASSERT(successor.first.reqs.front().type_ != request_state::PREFETCH, "Error: Unstable merge from prefetching requests");
-  mshr_type retval{(successor.first.reqs.front().type_ == request_state::PREFETCH) ? predecessor.first : successor.first};
+  mshr_type retval{predecessor.first};
 
   // set the time enqueued to the predecessor unless its a demand into prefetch, in which case we use the successor
   retval.time_enqueued = ((successor.first.reqs.front().type_ != request_state::PREFETCH && predecessor.first.reqs.front().type_ == request_state::PREFETCH))
@@ -134,11 +149,11 @@ CACHE::mshr_entry CACHE::mshr_type::merge(mshr_entry predecessor, mshr_entry suc
                              : predecessor.first.time_enqueued;
   retval.instr_depend_on_me = merged_instr;
   retval.reqs = merged_req;
-  retval.data_promise = predecessor.first.data_promise;
-  retval.replacement_idx = predecessor.first.replacement_idx;
-  retval.tofill_owner = predecessor.first.tofill_owner;
-  retval.tofill_sharers = predecessor.first.tofill_sharers;
-  retval.tofill_dirty = predecessor.first.tofill_dirty;
+  // retval.data_promise = predecessor.first.data_promise;
+  // retval.replacement_idx = predecessor.first.replacement_idx;
+  // retval.tofill_owner = predecessor.first.tofill_owner;
+  // retval.tofill_sharers = predecessor.first.tofill_sharers;
+  // retval.tofill_dirty = predecessor.first.tofill_dirty;
 
   // note: updated return state from the successor
   STATE retstate = predecessor.second;
@@ -243,7 +258,6 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
 {
   cpu = fill_mshr.first.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   if (need_fill(fill_mshr)) {
     // LOAD/STORE miss
@@ -313,7 +327,6 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 {
   cpu = handle_pkt.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -409,7 +422,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   cpu = handle_pkt.cpu;
   node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-  ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
 
   const bool is_replacement = (handle_pkt.req.type_ == request_state::Replacement);
   if (is_replacement && (lower_level->wq_occupancy() == lower_level->wq_size())) {
@@ -989,18 +1001,19 @@ void CACHE::initialize()
   if (std::regex_search(NAME, match, re)) {
     cpu = std::stoi(match[1].str());
     node = cpu / static_cast<int>(NUM_CPUS / NUM_NODES);
-    ccx = cpu / static_cast<int>(NUM_CPUS / (NUM_NODES * NUM_NODES));
     return;
-  }
-  re = (R"(ccx(\d+))");
-  if (std::regex_search(NAME, match, re)) {
-    ccx = std::stoi(match[1].str());
-    node = ccx / static_cast<int>(NUM_NODES);
   }
 
   re = (R"(node(\d+))");
   if (std::regex_search(NAME, match, re)) {
     node = std::stoi(match[1].str());
+    return;
+  }
+
+  re = (R"(cluster(\d+))");
+  if (std::regex_search(NAME, match, re)) {
+    node = std::numeric_limits<uint32_t>::max();
+    return;
   }
 }
 
@@ -1098,9 +1111,9 @@ long CACHE::operate()
   if (NAME.find("L1") != std::string::npos) { // todo(gh14): currently treat L1i/L1d as the same
     return cache_operate<1>();
   }
-  if (NAME.find("L2") != std::string::npos) {
-    return cache_operate<2>();
-  }
+  // if (NAME.find("L2") != std::string::npos) {
+  //   return cache_operate<2>();
+  // }
   if (NAME.find("LLC") != std::string::npos) {
     return cache_operate<3>();
   }
