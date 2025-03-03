@@ -29,6 +29,11 @@
 #include "pin.H"
 
 using trace_instr_format_t = input_instr;
+struct ThreadData {
+  std::ofstream* outfile;          // 每个线程自己的输出文件
+  trace_instr_format_t curr_instr; // 每个线程的当前指令数据
+  UINT64 instrCount;               // 该线程已经处理的指令数
+};
 
 /* ================================================================== */
 // Global variables
@@ -38,7 +43,8 @@ UINT64 instrCount = 0;
 
 std::ofstream outfile;
 
-trace_instr_format_t curr_instr;
+// trace_instr_format_t curr_instr;
+TLS_KEY tls_key;
 
 /* ===================================================================== */
 // Command line switches
@@ -69,33 +75,129 @@ INT32 Usage()
   return -1;
 }
 
+VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
+{
+  ThreadData* tdata = new ThreadData;
+  // 构造文件名，如 "champsim.trace.3" 表示线程 3 的 dump 文件
+  std::stringstream ss;
+  ss << KnobOutputFile.Value() << "." << threadid;
+  tdata->outfile = new std::ofstream(ss.str().c_str(), std::ios::binary | std::ios::trunc);
+  if (!tdata->outfile->is_open()) {
+    std::cerr << "Error: cannot open dump file " << ss.str() << " for thread " << threadid << std::endl;
+    exit(1);
+  }
+  tdata->instrCount = 0;
+  // 输出调试信息
+  std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << std::endl;
+  PIN_SetThreadData(tls_key, tdata, threadid);
+}
+
+VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, threadid));
+  if (tdata) {
+    if (tdata->outfile) {
+      tdata->outfile->close();
+      delete tdata->outfile;
+    }
+    // 输出调试信息
+    std::cout << "Thread " << threadid << " finished. Total instructions processed: " << tdata->instrCount << std::endl;
+    delete tdata;
+  }
+}
+
+void WriteToSourceMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    unsigned long long int* begin = tdata->curr_instr.source_memory;
+    unsigned long long int* end = tdata->curr_instr.source_memory + NUM_INSTR_SOURCES;
+    auto set_end = std::find(begin, end, 0);
+    auto found = std::find(begin, set_end, memEA);
+    if (found != end)
+      *found = memEA;
+  }
+}
+
+void WriteToDestinationMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    unsigned long long int* begin = tdata->curr_instr.destination_memory;
+    unsigned long long int* end = tdata->curr_instr.destination_memory + NUM_INSTR_DESTINATIONS;
+    auto set_end = std::find(begin, end, 0);
+    auto found = std::find(begin, set_end, memEA);
+    if (found != end)
+      *found = memEA;
+  }
+}
+
+void WriteToSourceRegister(THREADID tid, UINT32 regNum)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    unsigned char* begin = tdata->curr_instr.source_registers;
+    unsigned char* end = tdata->curr_instr.source_registers + NUM_INSTR_SOURCES;
+    auto set_end = std::find(begin, end, 0);
+    auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
+    if (found != end)
+      *found = static_cast<unsigned char>(regNum);
+  }
+}
+
+void WriteToDestinationRegister(THREADID tid, UINT32 regNum)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    unsigned char* begin = tdata->curr_instr.destination_registers;
+    unsigned char* end = tdata->curr_instr.destination_registers + NUM_INSTR_DESTINATIONS;
+    auto set_end = std::find(begin, end, 0);
+    auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
+    if (found != end)
+      *found = static_cast<unsigned char>(regNum);
+  }
+}
+
 /* ===================================================================== */
 // Analysis routines
 /* ===================================================================== */
 
-void ResetCurrentInstruction(VOID* ip)
+void ResetCurrentInstruction(VOID* ip, THREADID tid)
 {
-  curr_instr = {};
-  curr_instr.ip = (unsigned long long int)ip;
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    tdata->curr_instr = {}; // 重置结构体
+    tdata->curr_instr.ip = reinterpret_cast<unsigned long long>(ip);
+  }
 }
 
-BOOL ShouldWrite()
+BOOL ShouldWrite(THREADID tid)
 {
-  ++instrCount;
-  return (instrCount > KnobSkipInstructions.Value()) && (instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    tdata->instrCount++;
+    return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
+  }
+  return FALSE;
 }
 
-void WriteCurrentInstruction()
+void WriteCurrentInstruction(THREADID tid)
 {
-  typename decltype(outfile)::char_type buf[sizeof(trace_instr_format_t)];
-  std::memcpy(buf, &curr_instr, sizeof(trace_instr_format_t));
-  outfile.write(buf, sizeof(trace_instr_format_t));
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata && tdata->outfile) {
+    char buf[sizeof(trace_instr_format_t)];
+    std::memcpy(buf, &tdata->curr_instr, sizeof(trace_instr_format_t));
+    tdata->outfile->write(buf, sizeof(trace_instr_format_t));
+  }
 }
 
-void BranchOrNot(UINT32 taken)
+void BranchOrNot(UINT32 taken, THREADID tid)
 {
-  curr_instr.is_branch = 1;
-  curr_instr.branch_taken = taken;
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    tdata->curr_instr.is_branch = 1;
+    tdata->curr_instr.branch_taken = taken;
+  }
 }
 
 template <typename T>
@@ -113,45 +215,39 @@ void WriteToSet(T* begin, T* end, UINT32 r)
 // Is called for every instruction and instruments reads and writes
 VOID Instruction(INS ins, VOID* v)
 {
-  // begin each instruction with this function
-  INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)ResetCurrentInstruction, IARG_INST_PTR, IARG_END);
+  // 在指令开始前重置当前指令数据（传入 ip 和 thread id）
+  INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)ResetCurrentInstruction, IARG_INST_PTR, IARG_THREAD_ID, IARG_END);
 
-  // instrument branch instructions
+  // 对分支指令进行处理
   if (INS_IsBranch(ins))
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)BranchOrNot, IARG_BRANCH_TAKEN, IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)BranchOrNot, IARG_BRANCH_TAKEN, IARG_THREAD_ID, IARG_END);
 
-  // instrument register reads
+  // 处理寄存器读操作
   UINT32 readRegCount = INS_MaxNumRRegs(ins);
   for (UINT32 i = 0; i < readRegCount; i++) {
     UINT32 regNum = INS_RegR(ins, i);
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSet<unsigned char>, IARG_PTR, curr_instr.source_registers, IARG_PTR,
-                   curr_instr.source_registers + NUM_INSTR_SOURCES, IARG_UINT32, regNum, IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSourceRegister, IARG_THREAD_ID, IARG_UINT32, regNum, IARG_END);
   }
 
-  // instrument register writes
+  // 处理寄存器写操作
   UINT32 writeRegCount = INS_MaxNumWRegs(ins);
   for (UINT32 i = 0; i < writeRegCount; i++) {
     UINT32 regNum = INS_RegW(ins, i);
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSet<unsigned char>, IARG_PTR, curr_instr.destination_registers, IARG_PTR,
-                   curr_instr.destination_registers + NUM_INSTR_DESTINATIONS, IARG_UINT32, regNum, IARG_END);
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToDestinationRegister, IARG_THREAD_ID, IARG_UINT32, regNum, IARG_END);
   }
 
-  // instrument memory reads and writes
+  // 处理内存操作（读和写）
   UINT32 memOperands = INS_MemoryOperandCount(ins);
-
-  // Iterate over each memory operand of the instruction.
   for (UINT32 memOp = 0; memOp < memOperands; memOp++) {
     if (INS_MemoryOperandIsRead(ins, memOp))
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSet<unsigned long long int>, IARG_PTR, curr_instr.source_memory, IARG_PTR,
-                     curr_instr.source_memory + NUM_INSTR_SOURCES, IARG_MEMORYOP_EA, memOp, IARG_END);
+      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSourceMemory, IARG_THREAD_ID, IARG_UINT32, memOp, IARG_MEMORYOP_EA, memOp, IARG_END);
     if (INS_MemoryOperandIsWritten(ins, memOp))
-      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSet<unsigned long long int>, IARG_PTR, curr_instr.destination_memory, IARG_PTR,
-                     curr_instr.destination_memory + NUM_INSTR_DESTINATIONS, IARG_MEMORYOP_EA, memOp, IARG_END);
+      INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToDestinationMemory, IARG_THREAD_ID, IARG_UINT32, memOp, IARG_MEMORYOP_EA, memOp, IARG_END);
   }
 
-  // finalize each instruction with this function
-  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)ShouldWrite, IARG_END);
-  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteCurrentInstruction, IARG_END);
+  // 条件判断是否写入该指令的信息
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)ShouldWrite, IARG_THREAD_ID, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteCurrentInstruction, IARG_THREAD_ID, IARG_END);
 }
 
 /*!
@@ -185,9 +281,10 @@ int main(int argc, char* argv[])
 
   // Register function to be called to instrument instructions
   INS_AddInstrumentFunction(Instruction, 0);
-
   // Register function to be called when the application exits
   PIN_AddFiniFunction(Fini, 0);
+  PIN_AddThreadStartFunction(ThreadStart, 0);
+  PIN_AddThreadFiniFunction(ThreadFini, 0);
 
   // Start the program, never returns
   PIN_StartProgram();
