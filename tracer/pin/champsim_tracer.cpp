@@ -176,6 +176,7 @@ BOOL ShouldWrite(THREADID tid)
   ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
   if (tdata) {
     tdata->instrCount++;
+    std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
     return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
   }
   return FALSE;
@@ -187,6 +188,8 @@ void WriteCurrentInstruction(THREADID tid)
   if (tdata && tdata->outfile) {
     char buf[sizeof(trace_instr_format_t)];
     std::memcpy(buf, &tdata->curr_instr, sizeof(trace_instr_format_t));
+    std::cout << "Thread " << tid << " writing instruction to file" << buf[1] << std::endl;
+    std::cout.flush();
     tdata->outfile->write(buf, sizeof(trace_instr_format_t));
   }
 }
@@ -239,6 +242,8 @@ VOID Instruction(INS ins, VOID* v)
   // 处理内存操作（读和写）
   UINT32 memOperands = INS_MemoryOperandCount(ins);
   for (UINT32 memOp = 0; memOp < memOperands; memOp++) {
+    std::cout << "Thread " << IARG_THREAD_ID << " Memory operand " << memOp << " of instruction at " << INS_Address(ins) << " is "
+              << (INS_MemoryOperandIsRead(ins, memOp) ? "read" : "write");
     if (INS_MemoryOperandIsRead(ins, memOp))
       INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSourceMemory, IARG_THREAD_ID, IARG_UINT32, memOp, IARG_MEMORYOP_EA, memOp, IARG_END);
     if (INS_MemoryOperandIsWritten(ins, memOp))
@@ -282,7 +287,7 @@ int main(int argc, char* argv[])
   // Register function to be called to instrument instructions
   INS_AddInstrumentFunction(Instruction, 0);
   // Register function to be called when the application exits
-  PIN_AddFiniFunction(Fini, 0);
+  // PIN_AddFiniFunction(Fini, 0);
   PIN_AddThreadStartFunction(ThreadStart, 0);
   PIN_AddThreadFiniFunction(ThreadFini, 0);
 
