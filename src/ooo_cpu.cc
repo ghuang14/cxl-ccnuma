@@ -642,6 +642,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   }
 
   // LOG(name(), cpu, "LSQ", "execute_load", data_packet.instr_id, data_packet.v_address);
+  // time_stats.insert({lq_entry.instr_id, current_time.time_since_epoch() / clock_period});
   return L1D_bus.issue_read(data_packet);
 }
 
@@ -855,7 +856,8 @@ bool CacheBus::issue_read(request_type data_packet)
   data_packet.cpu = cpu;
   data_packet.type_ = request_type::LOAD;
   data_packet.to_return = {&lower_level->returned};
-  data_packet.coh_access_id = CACHE::get_unique_id();
+  data_packet.coh_access_id.first = CACHE::get_unique_id();
+  data_packet.coh_access_id.second = data_packet.to;
 
   bool ret = lower_level->add_rq(data_packet);
 
@@ -869,7 +871,8 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.cpu = cpu;
   data_packet.type_ = request_type::WRITE;
   data_packet.response_requested = false;
-  data_packet.coh_access_id = CACHE::get_unique_id();
+  data_packet.coh_access_id.first = CACHE::get_unique_id();
+  data_packet.coh_access_id.second = data_packet.to;
 
   bool ret = lower_level->add_wq(data_packet);
 

@@ -10,6 +10,7 @@
 
 #include "champsim.h"
 #include "channel.h"
+#include "channel_mapping.h"
 #include "macro.hpp"
 
 #ifdef CHAMPSIM_MODULE
@@ -39,14 +40,20 @@ class cache_view
 {
 private:
   struct cache_locks {
-    // static const int CACHE_ID_MAXNUM = 256;
-    // std::bitset<CACHE_ID_MAXNUM> lcks;
-    // std::array<uint64_t, CACHE_ID_MAXNUM> owners{};
-    std::bitset<1> lcks{0};
-    std::pair<uint32_t, uint64_t> owner{0, 0};
+    static const int CPU_MAXNUM = 64;
+    static const int CACHE_LEVEL = 3; // L1 LLC DIR, L1I and L1D will not overlapped
+    std::array<std::array<uint64_t, CPU_MAXNUM>, CACHE_LEVEL> mem_access_id{0};
+    std::array<std::array<uint32_t, CPU_MAXNUM>, CACHE_LEVEL> init_cache_id{std::numeric_limits<uint32_t>::max()};
+    std::array<std::array<bool, CPU_MAXNUM>, CACHE_LEVEL> valid{false};
   };
 
+  uint32_t per_cluster_node_count_{2}; // Todo(gh14): init from config
+  uint32_t per_node_cpu_count_{2};
+
   std::unordered_map<uint64_t, cache_locks> cache_locks_map_;
+
+  std::unordered_map<uint64_t, std::vector<uint32_t>> phys_map_;
+  std::unordered_map<uint64_t, std::vector<uint32_t>> virt_map_;
 
 public:
   static cache_view& get_instance()
@@ -55,58 +62,267 @@ public:
     return instance;
   }
 
-  bool tryunlock(uint32_t cache_id, champsim::address cache_addr, uint64_t ins_id, champsim::channel::request_type::request_state /*req_type*/)
+  void add_phys_mapping(champsim::address physical_addr, uint32_t cpu_id)
   {
-    auto addr = cache_addr.to<uint64_t>();
+    auto addr = physical_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    if (phys_map_.find(addr) == phys_map_.end()) {
+      phys_map_.insert({addr, std::vector<uint32_t>()});
+    }
+    phys_map_.at(addr).push_back(cpu_id);
+  }
+
+  void add_virt_mapping(champsim::address virtual_addr, uint32_t cpu_id)
+  {
+    auto addr = virtual_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    if (virt_map_.find(addr) == virt_map_.end()) {
+      virt_map_.insert({addr, std::vector<uint32_t>()});
+    }
+    virt_map_.at(addr).push_back(cpu_id);
+  }
+
+  std::unordered_map<uint64_t, std::vector<uint32_t>>& get_phys_map() { return phys_map_; }
+  std::unordered_map<uint64_t, std::vector<uint32_t>>& get_virt_map() { return virt_map_; }
+
+  bool add_valid(champsim::address cache_addr, uint32_t cache_id)
+  {
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto node_id = channel_mapping::idx_to_node_id(cache_id);
+    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
+    auto& cache_map = this->cache_locks_map_;
+    if (cache_map.find(addr) == cache_map.end()) {
+      cache_map.insert({addr, cache_locks()});
+    }
+    cache_map.at(addr).valid[cache_level][node_id] = true;
+    cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
+    cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
+
+    return true;
+  }
+  bool add_lock(uint32_t cache_id, champsim::address cache_addr, uint32_t init_cache_id_, uint64_t mem_access_id_)
+  {
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto node_id = channel_mapping::idx_to_node_id(cache_id);
+    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
+    auto& cache_map = this->cache_locks_map_;
+    if (cache_map.find(addr) == cache_map.end()) {
+      cache_map.insert({addr, cache_locks()});
+    }
+    cache_map.at(addr).mem_access_id[cache_level][node_id] = mem_access_id_;
+    cache_map.at(addr).init_cache_id[cache_level][node_id] = init_cache_id_;
+
+    return true;
+  }
+  bool remove_valid(champsim::address cache_addr, uint32_t cache_id)
+  {
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto node_id = channel_mapping::idx_to_node_id(cache_id);
+    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
       cache_map.insert({addr, cache_locks()});
       return false;
     }
-    if ((!cache_map.at(addr).lcks[0]) || cache_map.at(addr).owner.first != cache_id || cache_map.at(addr).owner.second != ins_id) {
-      return false;
-    }
-    cache_map.at(addr).lcks[0] = false;
-    cache_map.at(addr).owner = {0, 0};
+    cache_map.at(addr).valid[cache_level][node_id] = false;
+    cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
+    cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
     return true;
   }
-  bool trylock(uint32_t cache_id, champsim::address cache_addr, uint64_t ins_id, champsim::channel::request_type::request_state /*req_type*/)
+  bool tryunlock(uint32_t cache_id, champsim::address cache_addr, uint64_t mem_access_id, champsim::channel::request_type::request_state /*req_type*/)
   {
-    auto addr = cache_addr.to<uint64_t>();
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
       cache_map.insert({addr, cache_locks()});
-    }
-    if (cache_map.at(addr).lcks[0]) {
       return false;
     }
-    cache_map.at(addr).lcks[0] = true;
-    cache_map.at(addr).owner = {cache_id, ins_id};
+    auto& cache_meta = cache_map.at(addr);
+
+    std::vector<std::pair<uint32_t, uint32_t>> valid_copies;
+    for (auto level = 0; level < 3; level++) {
+      auto end = level == 0 ? 1 : (level == 1 ? per_cluster_node_count_ : per_node_cpu_count_ * per_cluster_node_count_);
+      for (uint32_t node_id = 0; node_id < end; node_id++) {
+        if (cache_meta.valid[level][node_id] && cache_meta.mem_access_id[level][node_id] == mem_access_id
+            && cache_meta.init_cache_id[level][node_id] == cache_id) {
+          valid_copies.emplace_back(level, node_id);
+        }
+      }
+    }
+
+    if (valid_copies.empty()) {
+      return false;
+    }
+
+    for (auto cache : valid_copies) {
+      cache_meta.mem_access_id[cache.first][cache.second] = 0;
+      cache_meta.init_cache_id[cache.first][cache.second] = std::numeric_limits<uint32_t>::max();
+    }
+
     return true;
   }
-  bool ownlock([[maybe_unused]] uint32_t cache_id, champsim::address cache_addr, uint64_t ins_id)
+  bool trylock(uint32_t cur_cache_id, uint32_t init_cache_id, champsim::address cache_addr, uint64_t mem_access_id_,
+               champsim::channel::request_type::request_state req_type)
+  {
+    auto [can_lock, valid_copies] = canlock(cur_cache_id, cache_addr, req_type);
+    if (!can_lock) {
+      return false;
+    }
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto& cache_map = this->cache_locks_map_;
+    auto& cache_meta = cache_map.at(addr);
+
+    for (auto cache : valid_copies) {
+      cache_meta.mem_access_id[cache.first][cache.second] = mem_access_id_;
+      cache_meta.init_cache_id[cache.first][cache.second] = init_cache_id;
+    }
+    return true;
+  }
+
+  bool ownlock(uint32_t cur_cache_id, champsim::address cache_addr, uint64_t mem_access_id)
   {
     // check if current req (ins_id) own this cache line (cache_id, cache_addr)
-    auto addr = cache_addr.to<uint64_t>();
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto node_id = channel_mapping::idx_to_node_id(cur_cache_id);
+    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    auto cache_level = channel_mapping::idx_to_cache_level(cur_cache_id);
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
       cache_map.insert({addr, cache_locks()});
     }
-    if (!cache_map.at(addr).lcks[0]) {
-      return false;
-    }
-    // pair cache_id and ins_id so that we can unlock them when req is fully handled based on cache_id & req
-    auto owner_ins_id = cache_map.at(addr).owner.second;
-    return owner_ins_id == ins_id;
+    return cache_map.at(addr).mem_access_id[cache_level][node_id] == mem_access_id;
   }
-  bool canlock(champsim::address cache_addr)
+
+  std::pair<bool, std::vector<std::pair<uint32_t, uint32_t>>> canlock(uint32_t cache_id, champsim::address cache_addr,
+                                                                      champsim::channel::request_type::request_state req_type)
   {
-    auto addr = cache_addr.to<uint64_t>();
+    auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
+    auto node_id = channel_mapping::idx_to_node_id(cache_id);
+    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
+    std::vector<std::pair<uint32_t, uint32_t>> valid_copies;
+
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
       cache_map.insert({addr, cache_locks()});
     }
-    return !cache_map.at(addr).lcks[0];
+
+    const auto write_req = (req_type == champsim::channel::request_type::request_state::WRITE || req_type == champsim::channel::request_type::GETX
+                            || req_type == champsim::channel::request_type::UPGRADE);
+    const auto read_req = (req_type == champsim::channel::request_type::request_state::GETS || req_type == champsim::channel::request_type::request_state::LOAD
+                           || req_type == champsim::channel::request_type::request_state::TRANSLATION);
+    const auto repl_req = (req_type == champsim::channel::request_type::request_state::Replacement);
+    const auto back_req =
+        (req_type == champsim::channel::request_type::request_state::INV || req_type == champsim::channel::request_type::request_state::Fwd_GETS
+         || req_type == champsim::channel::request_type::request_state::Fwd_GETX);
+    const auto other_req = !(write_req || read_req || repl_req || back_req);
+
+    if (other_req) {
+      return {false, {}};
+    }
+
+    auto& cache_meta = cache_map.at(addr);
+    if (back_req) {
+      // exception: make sure that this cache is not locked by any other mem_access_id
+      // Todo(gh14): maybe need a more conservative way to handle this
+      assert(cache_meta.valid[cache_level][node_id]);
+      if (cache_meta.mem_access_id[cache_level][node_id] != 0) {
+        return {false, {}};
+      }
+      valid_copies.emplace_back(cache_level, node_id);
+      return {true, valid_copies};
+    }
+
+    if (write_req) {
+      // global lock
+      // need to lock all valid cache copies
+      auto can_lock = true;
+      {
+        can_lock &= (cache_meta.mem_access_id[0][0] == 0 || !cache_meta.valid[0][0]);
+        if (cache_meta.valid[0][0]) {
+          valid_copies.emplace_back(0, 0);
+        }
+        if (!can_lock) {
+          return {false, {}};
+        }
+      }
+      for (uint32_t level_node_id = 0; level_node_id < per_cluster_node_count_; level_node_id++) {
+        if (cache_meta.valid[1][level_node_id]) {
+          valid_copies.emplace_back(1, level_node_id);
+        }
+        can_lock &= cache_meta.mem_access_id[1][level_node_id] == 0 || !cache_meta.valid[1][level_node_id];
+        if (!can_lock) {
+          return {false, {}};
+        }
+      }
+      for (uint32_t cpu_id = 0; cpu_id < per_node_cpu_count_ * per_cluster_node_count_; cpu_id++) {
+        if (cache_meta.valid[2][cpu_id]) {
+          valid_copies.emplace_back(2, cpu_id);
+        }
+        can_lock &= cache_meta.mem_access_id[2][cpu_id] == 0 || !cache_meta.valid[2][cpu_id];
+        if (!can_lock) {
+          return {false, {}};
+        }
+      }
+    } else if (read_req || repl_req) {
+      // upper level lock
+      // need to lock all valid upper level cache copies
+      // repl: lock all valid cache copies from next lower level
+      auto can_lock = true;
+      if (repl_req) {
+        if (cache_level == 2) {
+          cache_level = 1;
+          node_id = node_id / per_node_cpu_count_;
+        } else if (cache_level == 1) {
+          cache_level = 0;
+          node_id = 0;
+        }
+      }
+      std::deque<std::pair<uint32_t, uint32_t>> candidates;
+      candidates.emplace_back(cache_level, node_id);
+      while (cache_level < 3) {
+        // lock higher level cache
+        for (auto candidate : candidates) {
+          can_lock &= cache_meta.mem_access_id[candidate.first][candidate.second] == 0 || !cache_meta.valid[candidate.first][candidate.second];
+          if (cache_meta.valid[candidate.first][candidate.second]) {
+            valid_copies.emplace_back(candidate.first, candidate.second);
+          }
+          if (!can_lock) {
+            break;
+          }
+        }
+
+        if (cache_level == 2) {
+          break;
+        }
+        // recycle candidates and push new candidates
+        while (true) {
+          if (candidates.empty()) {
+            break;
+          }
+          auto candidate = candidates.front();
+          if (candidate.first != cache_level) {
+            break;
+          }
+          candidates.pop_front();
+          auto start = (candidate.second) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_);
+          auto end = (candidate.second + 1) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_) - 1;
+          for (auto i = start; i <= end; i++) {
+            candidates.emplace_back(candidate.first + 1, i);
+          }
+        }
+        cache_level++;
+      }
+
+      if (!can_lock) {
+        return {false, {}};
+      }
+    } else {
+      assert(false);
+    }
+
+    return {true, valid_copies};
   }
 
   cache_view(const cache_view&) = delete;

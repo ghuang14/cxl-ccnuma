@@ -39,7 +39,7 @@ public:
 };
 } // namespace SingletonV2
 
-#define _name(node, name) (((name).find("node") == std::string::npos ? "node" + std::to_string(node) + "_" : "") + (name))
+#define _name(node, name) ((((name).find("cpu") != std::string::npos) ? "node" + std::to_string(node) + "_" : "") + (name))
 #define _recv "[recv]"
 #define _send "[send]"
 #define _req "[req]"

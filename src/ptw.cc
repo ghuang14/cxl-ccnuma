@@ -115,7 +115,9 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.asid[1] = source.asid[1];
   packet.is_translated = true;
   packet.type_ = request_type::TRANSLATION;
-  packet.coh_access_id = CACHE::get_unique_id();
+  packet.coh_access_id.first = CACHE::get_unique_id();
+  packet.coh_access_id.second = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
+
   packet.to_return = {&lower_level->returned};
   packet.from = champsim::channel_mapping::component_to_idx(packet.cpu, "PTW");
   packet.to = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
@@ -148,7 +150,7 @@ long PageTableWalker::operate()
       ret->emplace_back(mshr_entry.v_address, mshr_entry.v_address, *mshr_entry.data, mshr_entry.pf_metadata, mshr_entry.instr_depend_on_me);
     }
   });
-  fill_bw.consume(std::distance(complete_begin, complete_end));
+  // fill_bw.consume(std::distance(complete_begin, complete_end));
   completed.erase(complete_begin, complete_end);
 
   auto [mshr_begin, mshr_end] = champsim::get_span_p(std::cbegin(finished), std::cend(finished), fill_bw, is_ready);
@@ -159,7 +161,7 @@ long PageTableWalker::operate()
     }
     return result.has_value();
   });
-  fill_bw.consume(std::distance(mshr_begin, mshr_end));
+  // fill_bw.consume(std::distance(mshr_begin, mshr_end));
   finished.erase(mshr_begin, mshr_end);
 
   champsim::bandwidth tag_bw{MAX_READ};
@@ -171,7 +173,7 @@ long PageTableWalker::operate()
       }
       return result.has_value();
     });
-    tag_bw.consume(std::distance(rq_begin, rq_end));
+    // tag_bw.consume(std::distance(rq_begin, rq_end));
     ul->RQ.erase(rq_begin, rq_end);
   }
 

@@ -41,49 +41,32 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
   case response_state::DATA: { // Fwd_GETS Fwd_GETX
                                // M -> S or M -> M
     mshr->first.tofill_dirty |= resp_pkt.dirty;
-    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
-                                                  current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
     assert(way != set_end && way->second.state_ == STATE::M
            && (mshr->first.reqs.front().type_ == request_state::GETS || mshr->first.reqs.front().type_ == request_state::GETX
                || mshr->first.reqs.front().type_ == request_state::UPGRADE));
     if (mshr->first.reqs.front().type_ == request_state::GETS) {
       if (mshr->first.tofill_dirty) {
-        mshr->first.tofill_dirty = false;
-
-        request_type fwd_pkt;
+        request_type fwd_pkt{mshr->first.reqs.front()};
         fwd_pkt.to_return = {&lower_level->returned};
-        fwd_pkt.coh_access_id = mshr->first.reqs.front().coh_access_id;
-        fwd_pkt.from = champsim::channel_mapping::component_to_idx(node, NAME);
+        fwd_pkt.from = resp_pkt.to;
         fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "DRAM");
-
-        fwd_pkt.asid[0] = mshr->first.reqs.front().asid[0];
-        fwd_pkt.asid[1] = mshr->first.reqs.front().asid[1];
-        fwd_pkt.pf_metadata = mshr->first.reqs.front().pf_metadata;
-        fwd_pkt.cpu = mshr->first.reqs.front().cpu;
-
-        fwd_pkt.address = mshr->first.reqs.front().address;
-        fwd_pkt.v_address = mshr->first.reqs.front().v_address;
-        fwd_pkt.data = mshr->first.data_promise.value().data;
-        fwd_pkt.instr_id = mshr->first.reqs.front().instr_id;
-        fwd_pkt.ip = mshr->first.reqs.front().ip;
-
-        fwd_pkt.instr_depend_on_me = mshr->first.reqs.front().instr_depend_on_me;
         fwd_pkt.response_requested = true;
-
         fwd_pkt.type_ = request_state::MEMORY_WB;
         fwd_pkt.dirty = true;
-
+        mshr->first.tofill_dirty = false;
         mshr->first.pending_reqs.push_back(fwd_pkt);
       } else {
         ret_pkt.type_ = response_state::DATA;
         ret_pkt.dirty = false;
         mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+        mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
         should_finalized = true;
       }
     } else if (mshr->first.reqs.front().type_ == request_state::GETX || mshr->first.reqs.front().type_ == request_state::UPGRADE) {
       ret_pkt.type_ = response_state::DATA;
       ret_pkt.dirty = mshr->first.tofill_dirty;
       mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+      mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
       should_finalized = true;
     } else {
       LOG("Error: unexpected request type:", request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)));
@@ -91,47 +74,32 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     break;
   }
   case response_state::ACK: { // GETX/UPGRADE/Replacement ->INV
-    mshr->first.pending_ack -= resp_pkt.ack;
+    mshr->first.pending_ack += resp_pkt.ack;
     mshr->first.tofill_dirty |= resp_pkt.dirty;
 
     if (mshr->first.pending_ack == 0) {
-      mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
       assert(mshr->first.reqs.front().type_ == request_state::GETX || mshr->first.reqs.front().type_ == request_state::UPGRADE
              || mshr->first.reqs.front().type_ == request_state::Replacement);
       if (mshr->first.reqs.front().type_ == request_state::Replacement) {
         if (mshr->first.tofill_dirty) {
-          request_type fwd_pkt;
+          request_type fwd_pkt{mshr->first.reqs.front()};
           fwd_pkt.to_return = {&lower_level->returned};
-          fwd_pkt.coh_access_id = mshr->first.reqs.front().coh_access_id;
-          fwd_pkt.from = champsim::channel_mapping::component_to_idx(node, NAME);
+          fwd_pkt.from = resp_pkt.to;
           fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "DRAM");
-
-          fwd_pkt.asid[0] = mshr->first.reqs.front().asid[0];
-          fwd_pkt.asid[1] = mshr->first.reqs.front().asid[1];
-          fwd_pkt.pf_metadata = mshr->first.reqs.front().pf_metadata;
-          fwd_pkt.cpu = mshr->first.reqs.front().cpu;
-
-          fwd_pkt.address = mshr->first.reqs.front().address;
-          fwd_pkt.v_address = mshr->first.reqs.front().v_address;
-          fwd_pkt.data = mshr->first.data_promise.value().data;
-          fwd_pkt.instr_id = mshr->first.reqs.front().instr_id;
-          fwd_pkt.ip = mshr->first.reqs.front().ip;
-
-          fwd_pkt.instr_depend_on_me = mshr->first.reqs.front().instr_depend_on_me;
           fwd_pkt.response_requested = true;
-
           fwd_pkt.type_ = request_state::MEMORY_WB;
           fwd_pkt.dirty = true;
-
+          mshr->first.tofill_dirty = false;
           mshr->first.pending_reqs.push_back(fwd_pkt);
         } else {
-          mshr->first.tofill_dirty = false;
+          mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
           should_finalized = true;
         }
       } else {
         ret_pkt.type_ = response_state::DATA;
         ret_pkt.dirty = mshr->first.tofill_dirty;
         mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+        mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
         should_finalized = true;
       }
     }
@@ -155,6 +123,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     if (mshr->first.reqs.front().type_ == request_state::GETS) {
       ret_pkt.type_ = response_state::DATA;
       ret_pkt.dirty = false;
+      mshr->first.tofill_dirty = false;
       mshr->first.pending_resps.emplace_back(ret_pkt, 0);
       should_finalized = true;
     } else if (mshr->first.reqs.front().type_ == request_state::PUTX) {
@@ -294,6 +263,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
       }
       to_allocate.first.tofill_owner = std::numeric_limits<uint32_t>::max();
       to_allocate.first.tofill_sharers.clear();
+      to_allocate.first.tofill_dirty = false;
       to_allocate.second.state_ = STATE::I;
       break;
     }
@@ -413,11 +383,11 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     auto [set_begin, set_end] = get_set_span(mshr.first.address);
     auto vic_way = std::next(set_begin, vic_way_idx);
     assert(vic_way != set_end);
-    CHAMPSIM_ASSERT(vic_way->first.pending_replacement != 0 && vic_way->first.pending_replacement != 3, "Error: victim cache line in unexpected stage",
-                    vic_way->first.pending_replacement, cache_block_state_names.at(champsim::to_underlying(vic_way->second.state_)),
+    CHAMPSIM_ASSERT(vic_way->first.pending_replacement == 3, "Error: victim cache line in unexpected stage", vic_way->first.pending_replacement,
+                    cache_block_state_names.at(champsim::to_underlying(vic_way->second.state_)),
                     cache_block_state_names.at(champsim::to_underlying(mshr.second.state_)), vic_way->first.address, mshr.first.reqs.front().address,
                     mshr.first.address, request_state_names.at(champsim::to_underlying(mshr.first.reqs.front().type_)));
-    if (vic_way->first.pending_replacement != 4) {
+    if (vic_way->first.pending_replacement != 3) {
       // replacement on-going
       return false;
     }
@@ -435,7 +405,7 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
             request_state_names.at(champsim::to_underlying(req.type_)));
       }
     }
-    CHAMPSIM_ASSERT(vic_way->second.state_ == STATE::I && vic_way->first.pending_replacement == 4
+    CHAMPSIM_ASSERT(vic_way->second.state_ == STATE::I && vic_way->first.pending_replacement == 3
                         && !(vic_mshr != std::end(MSHR) && vic_mshr->first.reqs.front().type_ == request_state::Replacement),
                     "Error: another request to the victim cache line is on-going", vic_way->first.address, vic_way->first.pending_replacement);
     if (mshr.first.finalized) {
@@ -456,6 +426,19 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
         ++sim_stats.pf_fill;
       }
 
+      {
+        // update valid status and lock the newly valid cache using cur coh_access_id
+        auto& cache_view = get_cache_view();
+        if (mshr.second.state_ != STATE::I) {
+          cache_view.add_valid(mshr.first.reqs.front().address, mshr.first.reqs.front().to);
+          cache_view.add_lock(mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
+                              mshr.first.reqs.front().coh_access_id.first);
+        }
+        if (vic_way->second.state_ != STATE::I) {
+          cache_view.remove_valid(vic_way->first.address, mshr.first.reqs.front().to);
+        }
+      }
+
       *vic_way = fill_block(mshr, metadata_thru);
 
       if (mshr.first.reqs.front().type_ != request_state::PREFETCH) {
@@ -468,17 +451,15 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
         CACHE::tag_lookup_type retval{*req};
         retval.event_cycle = current_time;
         retval.to_return = req->to_return;
-        LOG("Recycle:", retval.address.slice_upper(OFFSET_BITS), retval.address, request_state_names.at(champsim::to_underlying(retval.req.type_)),
-            champsim::channel_mapping::idx_to_component(retval.from), champsim::channel_mapping::idx_to_component(retval.to));
         coherence_stash.emplace_back(std::move(retval));
       }
 
-      auto& cache_view = get_cache_view();
-      const auto can_unlock =
-          cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id, mshr.first.reqs.front().type_);
-      if (can_unlock) {
-        LOG(_name(node, NAME), "[unlock]", _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first),
-            champsim::channel_mapping::idx_to_component(mshr.first.reqs.front().to), _cache_state(mshr.second));
+      {
+        // try_unlock if current req if finished
+        // Todo(gh14): may not need this in LLC since only replacement request will be triggered by non-L1 caches
+        auto& cache_view = get_cache_view();
+        const auto can_unlock =
+            cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
       }
 
       return true;
@@ -494,6 +475,19 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     CHAMPSIM_ASSERT(way != set_end, "Error: cannot find a matching entry!", _paddress(mshr.first), _vaddress(mshr.first, OFFSET_BITS),
                     mshr.first.reqs.front().address, _request_name(mshr.first.reqs.front()));
 
+    {
+      // update valid status and lock the newly valid cache using cur coh_access_id
+      auto& cache_view = get_cache_view();
+      if (mshr.second.state_ != STATE::I && way->second.state_ == STATE::I) {
+        cache_view.add_valid(mshr.first.reqs.front().address, mshr.first.reqs.front().to);
+        cache_view.add_lock(mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
+                            mshr.first.reqs.front().coh_access_id.first);
+      } else if ((mshr.second.state_ == STATE::I || mshr.first.reqs.front().type_ == request_state::Replacement) && way->second.state_ != STATE::I) {
+        // remove valid status
+        cache_view.remove_valid(way->first.address, mshr.first.reqs.front().to);
+      }
+    }
+
     way->second.state_ = mshr.second.state_;
     way->first.sharers = mshr.first.tofill_sharers;
     way->first.owner = mshr.first.tofill_owner;
@@ -503,7 +497,7 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
       LOG("Finish Replacement:", mshr.first.address.slice_upper(OFFSET_BITS), mshr.first.address,
           cache_block_state_names.at(champsim::to_underlying(way->second.state_)), cache_block_state_names.at(champsim::to_underlying(way->second.state_)),
           way->first.pending_replacement, mshr.first.reqs.size());
-      way->first.pending_replacement = 4;
+      way->first.pending_replacement = 3;
       way->second.state_ = STATE::I;
     }
 
@@ -513,16 +507,13 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
       retval.event_cycle = current_time;
       retval.to_return = req->to_return;
       coherence_stash.emplace_back(std::move(retval));
-      LOG("Recycle:", retval.address.slice_upper(OFFSET_BITS), retval.address, request_state_names.at(champsim::to_underlying(retval.req.type_)),
-          champsim::channel_mapping::idx_to_component(retval.from), champsim::channel_mapping::idx_to_component(retval.to));
     }
 
-    auto& cache_view = get_cache_view();
-    const auto can_unlock =
-        cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id, mshr.first.reqs.front().type_);
-    if (can_unlock) {
-      LOG(_name(node, NAME), "[unlock]", _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first),
-          champsim::channel_mapping::idx_to_component(mshr.first.reqs.front().to), _cache_state(mshr.second));
+    {
+      // try_unlock if current req if finished
+      auto& cache_view = get_cache_view();
+      const auto can_unlock =
+          cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
     }
   }
   return mshr.first.finalized;
@@ -531,8 +522,6 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
 template <>
 inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
 {
-  LOG(_name(node, NAME), _recv, _req, "[try]", _hit, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
-      champsim::channel_mapping::idx_to_component(handle_pkt.from), _request_name(handle_pkt.req));
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
   auto way =
@@ -558,13 +547,15 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
 
     // see if we can lock the cache state
     auto& cache_view = get_cache_view();
-    const auto can_lock = cache_view.canlock(handle_pkt.address);
-    CHAMPSIM_ASSERT(handle_pkt.req.coh_access_id, "Error: coh_access_id is not set", handle_pkt.req.coh_access_id, _paddress(handle_pkt),
-                    _vaddress(handle_pkt, OFFSET_BITS), champsim::channel_mapping::idx_to_component(handle_pkt.from),
-                    champsim::channel_mapping::idx_to_component(handle_pkt.to), _request_name(handle_pkt.req));
-    const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id);
-    if (!own && !can_lock) {
-      return false;
+    const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
+    if (!own) {
+      const auto can_lock = cache_view.canlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.type_).first;
+      CHAMPSIM_ASSERT(handle_pkt.req.coh_access_id.first, "Error: coh_access_id is not set", handle_pkt.req.coh_access_id.second, _paddress(handle_pkt),
+                      _vaddress(handle_pkt, OFFSET_BITS), champsim::channel_mapping::idx_to_component(handle_pkt.from),
+                      champsim::channel_mapping::idx_to_component(handle_pkt.to), _request_name(handle_pkt.req));
+      if (!can_lock) {
+        return false;
+      }
     }
   }
 
@@ -623,14 +614,10 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt)
       way->first.prefetch = false;
     }
 
-    // lock: try unlock cache state
-    {
+    // lock: update valid status if turn into invalid
+    if (way != set_end && way->second.state_ == STATE::I) {
       auto& cache_view = get_cache_view();
-      const auto can_unlock = cache_view.tryunlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id, handle_pkt.req.type_);
-      if (can_unlock) {
-        LOG(_name(node, NAME), "[unlock]", _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
-            champsim::channel_mapping::idx_to_component(handle_pkt.to), _cache_state(way->second));
-      }
+      cache_view.remove_valid(way->first.address, handle_pkt.to);
     }
   }
 
@@ -686,7 +673,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
 
   const auto pending_replacement = way != set_end && way->first.pending_replacement != 0 && handle_pkt.req.type_ != request_state::Replacement;
   if (pending_replacement) {
-    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :4)
+    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :3)
     CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
     return false;
   }
@@ -694,11 +681,13 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
   // check if we can lock cache state or current req has the lock
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
-    const auto canlock = cache_view.canlock(handle_pkt.address);
-    const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id);
-    if (!canlock && !own) {
-      // someone else is holding the lock
-      return false;
+    const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
+    if (!own) {
+      const auto canlock = cache_view.canlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.type_).first;
+      if (!canlock) {
+        // someone else is holding the lock
+        return false;
+      }
     }
   }
 
@@ -715,12 +704,13 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
   // can dispatch request, lock cache state if current cache state is not I and not locked
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
-    auto can_lock = cache_view.canlock(handle_pkt.address);
-    if (can_lock) {
-      can_lock = cache_view.trylock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id, handle_pkt.req.type_);
-      assert(can_lock);
-    } else {
-      assert(cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id));
+    auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
+    if (!own) {
+      auto locked =
+          cache_view.trylock(handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_);
+      CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
+                      champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
+                      _request_name(handle_pkt.req));
     }
   }
 
@@ -753,7 +743,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     to_allocate.first.replacement_idx = static_cast<int32_t>(vic_way_idx);
     if (vic_way->second.state_ == STATE::I) {
       // no need to write back
-      vic_way->first.pending_replacement = 4;
+      vic_way->first.pending_replacement = 3;
     } else {
       vic_way->first.pending_replacement = 1;
     }
@@ -761,7 +751,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     if (vic_way->first.pending_replacement == 1) {
       request_type replacement_packet;
       replacement_packet.repl_idx = static_cast<int32_t>(vic_way_idx);
-      replacement_packet.coh_access_id = get_unique_id();
+      replacement_packet.coh_access_id.first = get_unique_id();
+      replacement_packet.coh_access_id.second = handle_pkt.to;
 
       replacement_packet.from = handle_pkt.from;
       replacement_packet.to = handle_pkt.to;
@@ -789,13 +780,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
     CHAMPSIM_ASSERT(way->first.pending_replacement == 1, to_allocate.first.pending_reqs.size(), way->first.pending_replacement, way->first.address,
                     handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
     assert(way != set_end);
-    if (way->second.state_ == STATE::S || way->second.state_ == STATE::I) {
-      assert(to_allocate.first.pending_reqs.empty());
-      way->first.pending_replacement = 3;
-    } else {
-      assert(!to_allocate.first.pending_reqs.empty());
-      way->first.pending_replacement = 2;
-    }
+    way->first.pending_replacement = 2;
   }
 
   bool success = true;
@@ -827,12 +812,7 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt)
 
   // Allocate an MSHR
   assert(to_allocate.first.reqs.size() == 1);
-  if (!to_allocate.first.finalized || to_allocate.first.reqs.front().type_ == request_state::Replacement) {
-    MSHR.emplace_back(to_allocate);
-  } else {
-    // Todo(gh14): try unlock here
-    // Todo(gh14): replacement request need to check lock
-  }
+  MSHR.emplace_back(to_allocate);
 
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
   return true;
@@ -857,6 +837,12 @@ long CACHE::directory_operate()
   progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
   lower_level->returned.clear();
 
+  for (auto& up_out_req : upper_level_out_req) {
+    std::for_each(std::cbegin(up_out_req->returned), std::cend(up_out_req->returned), [this](const auto& pkt) { this->finish_packet<4>(pkt); });
+    progress += std::distance(std::cbegin(up_out_req->returned), std::cend(up_out_req->returned));
+    up_out_req->returned.clear();
+  }
+
   // Finish translations
   if (lower_translate != nullptr) {
     std::for_each(std::cbegin(lower_translate->returned), std::cend(lower_translate->returned), [this](const auto& pkt) { this->finish_translation(pkt); });
@@ -876,7 +862,7 @@ long CACHE::directory_operate()
     auto fill_end = std::stable_partition(mshr_begin, mshr_end,
                                           [time = current_time](const auto& x) { return CACHE::need_fill(x) && x.first.data_promise.is_ready_at(time); });
     auto fill_complete_end = std::stable_partition(mshr_begin, fill_end, [this, &q](auto& x) { return this->handle_fill<4>(x); });
-    fill_bw.consume(std::distance(mshr_begin, fill_complete_end));
+    // fill_bw.consume(std::distance(mshr_begin, fill_complete_end));
     q.get().erase(mshr_begin, fill_complete_end);
   }
 
@@ -886,9 +872,9 @@ long CACHE::directory_operate()
   auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE))](const auto& entry) {
     return avail || entry.is_translated;
   };
-  auto stash_bandwidth_consumed = champsim::transform_while_n(translation_stash, std::back_inserter(inflight_tag_check), initiate_tag_bw, is_translated,
-                                                              initiate_tag_check<false>(nullptr));
-  initiate_tag_bw.consume(stash_bandwidth_consumed);
+  auto stash_bandwidth_consumed =
+      champsim::transform_while_n(translation_stash, std::back_inserter(inflight_tag_check), initiate_tag_bw, is_translated, initiate_tag_check());
+  // initiate_tag_bw.consume(stash_bandwidth_consumed);
   std::vector<long long> channels_bandwidth_consumed{};
   if (std::size(upper_levels) > 1) {
     std::rotate(upper_levels.begin(), upper_levels.begin() + 1, upper_levels.end());
@@ -903,9 +889,9 @@ long CACHE::directory_operate()
     for (auto q : {std::ref(ul->WQ), std::ref(ul->RQ), std::ref(ul->PQ)}) {
       champsim::bandwidth per_upper_tag_bw{std::min(per_upper_bandwidth, champsim::bandwidth::maximum_type{initiate_tag_bw.amount_remaining()})};
       auto bandwidth_consumed =
-          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate, initiate_tag_check<true>());
+          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate, initiate_tag_check());
       channels_bandwidth_consumed.push_back(bandwidth_consumed);
-      initiate_tag_bw.consume(bandwidth_consumed);
+      // initiate_tag_bw.consume(bandwidth_consumed);
     }
   }
 
@@ -913,7 +899,7 @@ long CACHE::directory_operate()
     for (auto q : {std::ref(ul->COH_REQ)}) {
       champsim::bandwidth per_upper_tag_bw{MAX_TAG};
       [[maybe_unused]] auto bandwidth_consumed =
-          champsim::transform_while_n(q.get(), std::back_inserter(coherence_stash), per_upper_tag_bw, can_translate, initiate_tag_check<true>());
+          champsim::transform_while_n(q.get(), std::back_inserter(coherence_stash), per_upper_tag_bw, can_translate, initiate_tag_check());
     }
   }
 
@@ -923,7 +909,7 @@ long CACHE::directory_operate()
         // Todo(gh14): need to add a bandwidth restriction here
         champsim::bandwidth lower_in_bw{MAX_TAG};
         [[maybe_unused]] auto bandwidth_consumed =
-            champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), lower_in_bw, can_translate, initiate_tag_check<true>());
+            champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), lower_in_bw, can_translate, initiate_tag_check());
       }
     }
 
@@ -931,13 +917,14 @@ long CACHE::directory_operate()
       for (auto q : {std::ref(lower_in_req.get()->COH_REQ)}) {
         champsim::bandwidth lower_in_bw{MAX_TAG};
         [[maybe_unused]] auto bandwidth_consumed =
-            champsim::transform_while_n(q.get(), std::back_inserter(coherence_stash), lower_in_bw, can_translate, initiate_tag_check<true>());
+            champsim::transform_while_n(q.get(), std::back_inserter(coherence_stash), lower_in_bw, can_translate, initiate_tag_check());
       }
     }
   }
 
+  // Todo(gh14): prefetching disabled for now
   auto pq_bandwidth_consumed =
-      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, initiate_tag_check<false>());
+      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, [](auto& x) { return x; });
   initiate_tag_bw.consume(pq_bandwidth_consumed);
 
   std::for_each(std::begin(inflight_tag_check), std::end(inflight_tag_check), [this](auto& x) { this->issue_translation(x); });
@@ -963,7 +950,7 @@ long CACHE::directory_operate()
                            [is_ready, is_translated](const auto& pkt) { return is_ready(pkt) && is_translated(pkt); });
   auto hits_end = std::stable_partition(tag_check_ready_begin, tag_check_ready_end, [this](const auto& pkt) { return this->try_hit<4>(pkt); });
   auto finish_tag_check_end = std::stable_partition(hits_end, tag_check_ready_end, do_handle_miss);
-  tag_check_bw.consume(std::distance(tag_check_ready_begin, finish_tag_check_end));
+  // tag_check_bw.consume(std::distance(tag_check_ready_begin, finish_tag_check_end));
   inflight_tag_check.erase(tag_check_ready_begin, finish_tag_check_end);
 
   impl_prefetcher_cycle_operate();

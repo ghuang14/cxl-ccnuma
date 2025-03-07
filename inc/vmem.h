@@ -34,10 +34,9 @@ using pte_entry = champsim::data::size<long long, std::ratio<8>>;
 class VirtualMemory
 {
 private:
-  std::map<std::pair<uint32_t, champsim::page_number>, champsim::page_number>
-      vpage_to_ppage_map; // logical strcture for the last level translation <vpage, ppage>
-  std::map<std::tuple<uint32_t, uint32_t, champsim::address_slice<champsim::dynamic_extent>>, champsim::address>
-      page_table; // pyhsical structure <cpu, level, vaddr, paddr>
+  std::map<champsim::page_number, champsim::page_number> vpage_to_ppage_map; // logical structure for the last level translation <vpage, ppage>
+  std::map<std::pair<uint32_t, champsim::address_slice<champsim::dynamic_extent>>, champsim::address>
+      page_table; // physical structure <cpu, level, vaddr, paddr>
   std::optional<uint64_t> randomization_seed;
   MEMORY_CONTROLLER* dram;
 

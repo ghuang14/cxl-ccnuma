@@ -141,6 +141,43 @@ public:
     return idx / static_cast<uint32_t>(component_type.size());
   }
 
+  static uint32_t idx_to_cache_level(uint32_t idx)
+  {
+    static std::array<std::pair<std::string, uint32_t>, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type{{
+        {"DIR", BaseComponent::DIR},
+        {"RC", BaseComponent::RC},
+        {"DRAM", BaseComponent::DRAM},
+        {"LLC", BaseComponent::LLC},
+        {"L2C", BaseComponent::L2C},
+        {"CPU", BaseComponent::CPU},
+        {"PTW", BaseComponent::PTW},
+        {"L1I", BaseComponent::L1I},
+        {"L1D", BaseComponent::L1D},
+        {"ITLB", BaseComponent::ITLB},
+        {"DTLB", BaseComponent::DTLB},
+        {"STLB", BaseComponent::STLB},
+    }};
+
+    if (idx == BaseComponent::DIR) {
+      return 0; // cluster_DIR
+    }
+
+    static constexpr uint32_t per_cluster_component = 3; // DIR/RC/DRAM
+    assert(idx >= per_cluster_component);
+    idx -= per_cluster_component;
+
+    if (idx % static_cast<uint32_t>(component_type.size()) == BaseComponent::L1D || idx % static_cast<uint32_t>(component_type.size()) == BaseComponent::L1I) {
+      return 2; // L1D/L1I
+    }
+
+    if (idx % static_cast<uint32_t>(component_type.size()) == BaseComponent::LLC) {
+      return 1; // per_node LLC
+    }
+
+    CHAMPSIM_ASSERT(false, "Error: wrong cache idx to be parsed:", idx, idx_to_component(idx));
+    return std::numeric_limits<uint32_t>::max();
+  }
+
   static void init_channel_map(uint32_t from, uint32_t to, channel* channel)
   {
     get_instance().idx_to_channel_map_.insert({{from, to}, channel});

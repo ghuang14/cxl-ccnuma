@@ -19,6 +19,7 @@
 
 #include <unordered_set>
 
+#include "address.h"
 #include "champsim.h"
 
 namespace champsim
@@ -31,9 +32,9 @@ struct cache_block {
   std::unordered_set<uint32_t> sharers;
   uint32_t owner = std::numeric_limits<uint32_t>::max();
 
-  champsim::address address{};
-  champsim::address v_address{};
-  champsim::address data{};
+  champsim::address address{0};
+  champsim::address v_address{0};
+  champsim::address data{0};
 
   uint32_t pf_metadata = 0;
 };

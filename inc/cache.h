@@ -125,6 +125,7 @@ public:
     std::unordered_set<uint32_t> tofill_sharers{};
     uint32_t tofill_owner = std::numeric_limits<uint32_t>::max();
     int32_t pending_ack = 0;
+    int32_t pending_ack_type = 0;
     int32_t replacement_idx{-1};
     std::vector<std::pair<response_type, int /*resp & index in to_return*/>> pending_resps{};
     std::vector<request_type> pending_reqs{};
@@ -150,6 +151,12 @@ public:
   {
     static std::atomic<uint64_t> unique_id{1};
     return unique_id.fetch_add(1);
+  }
+
+  static std::map<uint64_t, uint64_t>& get_time_stats()
+  {
+    static std::map<uint64_t, uint64_t> time_stats;
+    return time_stats;
   }
 
 private:
@@ -192,8 +199,7 @@ private:
   template <typename T>
   bool should_activate_prefetcher(const T& pkt) const;
 
-  template <bool>
-  auto initiate_tag_check(champsim::channel* ul = nullptr);
+  auto initiate_tag_check();
 
   template <typename T>
   champsim::address module_address(const T& element) const
@@ -212,13 +218,9 @@ private:
   static bool should_block(const request_state& req_state);
   std::pair<bool, std::vector<int>> dispatch_request(const std::vector<request_type>& reqs, bool prefetch = false);
   template <int level>
-  bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
-  static bool in_fabric(const champsim::address& paddress)
-  {
-    static const champsim::address fabric_base{0x0000000000000000};
-    static const champsim::address fabric_end{0x0000FFFFFFFFFFFF};
-    return paddress >= fabric_base && paddress <= fabric_end;
-  }
+  [[nodiscard]] bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
+  template <int level>
+  bool proceed_request(const tag_lookup_type& handle_pkt);
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
@@ -242,7 +244,6 @@ public:
   champsim::chrono::clock::duration FILL_LATENCY;
   champsim::data::bits OFFSET_BITS;
   set_type block{static_cast<typename set_type::size_type>(NUM_SET * NUM_WAY)};
-  std::unordered_map<uint64_t, std::bitset<16 /* Todo(gh14): configurable maximum core size*/>> sharer_list{};
   champsim::bandwidth::maximum_type MAX_TAG, MAX_FILL;
   bool prefetch_as_load;
   bool match_offset_bits;
@@ -622,27 +623,11 @@ void CACHE::replacement_module_model<Rs...>::impl_replacement_final_stats()
   std::apply([&](auto&... r) { (..., process_one(r)); }, intern_);
 }
 
-template <bool UpdateRequest>
-auto CACHE::initiate_tag_check(champsim::channel* ul)
+inline auto CACHE::initiate_tag_check()
 {
-  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](const auto& entry) {
+  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)](const auto& entry) {
     CACHE::tag_lookup_type retval{entry};
-    retval.from = entry.from;
-    retval.to = entry.to;
     retval.event_cycle = time;
-
-    if constexpr (UpdateRequest) {
-      if (entry.response_requested) {
-        retval.to_return = entry.to_return;
-      }
-    } else {
-      (void)ul; // supress warning about ul being unused
-    }
-
-    if constexpr (champsim::debug_print) {
-      fmt::print("[TAG] initiate_tag_check instr_id: {} address: {} v_address: {} type: {} response_requested: {}\n", retval.instr_id, retval.address,
-                 retval.v_address, request_state_names.at(champsim::to_underlying(retval.req.type_)), !std::empty(retval.to_return));
-    }
 
     return retval;
   };

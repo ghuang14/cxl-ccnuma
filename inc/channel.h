@@ -103,7 +103,7 @@ class channel
     std::vector<std::deque<response>*> to_return{}; // note: indicate the response channel to return, might add into response type on demand
     bool dirty{false};
     int32_t repl_idx{-1};
-    uint64_t coh_access_id{0};
+    std::pair<uint64_t, uint32_t> coh_access_id{0, 0};
   };
 
   struct response {
