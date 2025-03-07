@@ -30,9 +30,9 @@
 
 using trace_instr_format_t = input_instr;
 struct ThreadData {
-  std::ofstream* outfile;          // 每个线程自己的输出文件
-  trace_instr_format_t curr_instr; // 每个线程的当前指令数据
-  UINT64 instrCount;               // 该线程已经处理的指令数
+  std::ofstream* outfile;
+  trace_instr_format_t curr_instr;
+  UINT64 instrCount;
 };
 
 /* ================================================================== */
@@ -54,6 +54,8 @@ KNOB<std::string> KnobOutputFile(KNOB_MODE_WRITEONCE, "pintool", "o", "champsim.
 KNOB<UINT64> KnobSkipInstructions(KNOB_MODE_WRITEONCE, "pintool", "s", "0", "How many instructions to skip before tracing begins");
 
 KNOB<UINT64> KnobTraceInstructions(KNOB_MODE_WRITEONCE, "pintool", "t", "1000000", "How many instructions to trace");
+
+KNOB<UINT64> KnobNumThreads(KNOB_MODE_WRITEONCE, "pintool", "n", "8", "Number of threads");
 
 /* ===================================================================== */
 // Utilities
@@ -78,6 +80,8 @@ INT32 Usage()
 VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
 {
   ThreadData* tdata = new ThreadData;
+  assert(tdata != NULL);
+
   // 构造文件名，如 "champsim.trace.3" 表示线程 3 的 dump 文件
   std::stringstream ss;
   ss << KnobOutputFile.Value() << "." << threadid;
@@ -87,22 +91,26 @@ VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
     exit(1);
   }
   tdata->instrCount = 0;
-  // 输出调试信息
+
   std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << std::endl;
-  PIN_SetThreadData(tls_key, tdata, threadid);
+  PIN_SetThreadData(tls_key, tdata, PIN_ThreadId());
 }
 
 VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, threadid));
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key));
+  assert(tdata != NULL);
   if (tdata) {
     if (tdata->outfile) {
+      tdata->outfile->flush();
       tdata->outfile->close();
       delete tdata->outfile;
+      tdata->outfile = NULL;
     }
-    // 输出调试信息
     std::cout << "Thread " << threadid << " finished. Total instructions processed: " << tdata->instrCount << std::endl;
+    std::cout.flush();
     delete tdata;
+    tdata = NULL;
   }
 }
 
@@ -166,7 +174,7 @@ void ResetCurrentInstruction(VOID* ip, THREADID tid)
 {
   ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
   if (tdata) {
-    tdata->curr_instr = {}; // 重置结构体
+    tdata->curr_instr = {};
     tdata->curr_instr.ip = reinterpret_cast<unsigned long long>(ip);
   }
 }
@@ -176,7 +184,7 @@ BOOL ShouldWrite(THREADID tid)
   ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
   if (tdata) {
     tdata->instrCount++;
-    std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
+    // std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
     return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
   }
   return FALSE;
@@ -188,8 +196,8 @@ void WriteCurrentInstruction(THREADID tid)
   if (tdata && tdata->outfile) {
     char buf[sizeof(trace_instr_format_t)];
     std::memcpy(buf, &tdata->curr_instr, sizeof(trace_instr_format_t));
-    std::cout << "Thread " << tid << " writing instruction to file" << buf[1] << std::endl;
-    std::cout.flush();
+    // std::cout << "Thread " << tid << " writing instruction to file" << buf[1] << std::endl;
+    // std::cout.flush();
     tdata->outfile->write(buf, sizeof(trace_instr_format_t));
   }
 }
@@ -218,39 +226,33 @@ void WriteToSet(T* begin, T* end, UINT32 r)
 // Is called for every instruction and instruments reads and writes
 VOID Instruction(INS ins, VOID* v)
 {
-  // 在指令开始前重置当前指令数据（传入 ip 和 thread id）
   INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)ResetCurrentInstruction, IARG_INST_PTR, IARG_THREAD_ID, IARG_END);
 
-  // 对分支指令进行处理
   if (INS_IsBranch(ins))
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)BranchOrNot, IARG_BRANCH_TAKEN, IARG_THREAD_ID, IARG_END);
 
-  // 处理寄存器读操作
   UINT32 readRegCount = INS_MaxNumRRegs(ins);
   for (UINT32 i = 0; i < readRegCount; i++) {
     UINT32 regNum = INS_RegR(ins, i);
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSourceRegister, IARG_THREAD_ID, IARG_UINT32, regNum, IARG_END);
   }
 
-  // 处理寄存器写操作
   UINT32 writeRegCount = INS_MaxNumWRegs(ins);
   for (UINT32 i = 0; i < writeRegCount; i++) {
     UINT32 regNum = INS_RegW(ins, i);
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToDestinationRegister, IARG_THREAD_ID, IARG_UINT32, regNum, IARG_END);
   }
 
-  // 处理内存操作（读和写）
   UINT32 memOperands = INS_MemoryOperandCount(ins);
   for (UINT32 memOp = 0; memOp < memOperands; memOp++) {
-    std::cout << "Thread " << IARG_THREAD_ID << " Memory operand " << memOp << " of instruction at " << INS_Address(ins) << " is "
-              << (INS_MemoryOperandIsRead(ins, memOp) ? "read" : "write");
+    // std::cout << "Thread " << IARG_THREAD_ID << ":" << PIN_GetTid() << " of instruction at " << INS_Address(ins) << " is "
+    //           << (INS_MemoryOperandIsRead(ins, memOp) ? "read" : "write") << std::endl;
     if (INS_MemoryOperandIsRead(ins, memOp))
       INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToSourceMemory, IARG_THREAD_ID, IARG_UINT32, memOp, IARG_MEMORYOP_EA, memOp, IARG_END);
     if (INS_MemoryOperandIsWritten(ins, memOp))
       INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteToDestinationMemory, IARG_THREAD_ID, IARG_UINT32, memOp, IARG_MEMORYOP_EA, memOp, IARG_END);
   }
 
-  // 条件判断是否写入该指令的信息
   INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)ShouldWrite, IARG_THREAD_ID, IARG_END);
   INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteCurrentInstruction, IARG_THREAD_ID, IARG_END);
 }
@@ -284,13 +286,16 @@ int main(int argc, char* argv[])
     exit(1);
   }
 
+  tls_key = PIN_CreateThreadDataKey(NULL);
+  assert(tls_key != -1);
   // Register function to be called to instrument instructions
   INS_AddInstrumentFunction(Instruction, 0);
-  // Register function to be called when the application exits
-  // PIN_AddFiniFunction(Fini, 0);
-  PIN_AddThreadStartFunction(ThreadStart, 0);
-  PIN_AddThreadFiniFunction(ThreadFini, 0);
 
+  PIN_AddThreadStartFunction(ThreadStart, 0);
+  PIN_AddThreadFiniFunction((THREAD_FINI_CALLBACK)ThreadFini, 0);
+
+  // Register function to be called when the application exits
+  PIN_AddFiniFunction(Fini, 0);
   // Start the program, never returns
   PIN_StartProgram();
 
