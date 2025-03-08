@@ -83,7 +83,8 @@ void LocalLogger::output(const std::thread::id& thread_id, const char* filename,
 }
 
 template <typename... Args>
-void LocalLogger::output2cerr(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args)
+void LocalLogger::output2cerr(const std::thread::id& thread_id, [[maybe_unused]] const char* filename, [[maybe_unused]] const int& line,
+                              [[maybe_unused]] const char* function_name, Args&&... args)
 {
   std::stringstream id_stream;
   id_stream << thread_id;
