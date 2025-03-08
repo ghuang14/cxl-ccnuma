@@ -186,6 +186,10 @@ template <>
 CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type& handle_pkt, STATE state)
 {
   mshr_entry to_allocate{{handle_pkt, current_time}, state};
+  if (state.state_ == STATE::P) {
+    return to_allocate;
+  }
+
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
   auto way =
       std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
@@ -193,10 +197,6 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
     to_allocate.first.tofill_owner = way->first.owner;
     to_allocate.first.tofill_sharers = way->first.sharers;
     to_allocate.first.tofill_dirty = way->first.dirty;
-  }
-
-  if (should_stall(handle_pkt, state)) {
-    return to_allocate;
   }
 
   request_type fwd_pkt;

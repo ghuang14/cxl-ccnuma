@@ -47,6 +47,21 @@ long int transform_while_n(R& queue, Output out, bandwidth sz, F&& test_func, G&
   queue.erase(begin, end);
   return retval;
 }
+
+template <typename Iter, typename F>
+Iter proceed_until_n(Iter begin, Iter end, bandwidth sz, F&& test_func)
+{
+  Iter proceed_begin = begin;
+  Iter proceed_end = begin;
+  for (; proceed_end != end && sz.has_remaining(); proceed_end++) {
+    if (test_func(*proceed_end)) {
+      sz.consume(1);
+      std::rotate(proceed_begin++, proceed_end, std::next(proceed_end));
+    }
+  }
+  return proceed_begin;
+}
+
 } // namespace champsim
 
 #endif

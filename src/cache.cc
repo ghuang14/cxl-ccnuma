@@ -207,10 +207,6 @@ auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
 
 bool CACHE::need_fill(const mshr_entry& mshr) { return mshr.first.replacement_idx != -1; }
 
-bool CACHE::should_block(const request_state& req) { return req == request_state::Fwd_GETS || req == request_state::Fwd_GETX || req == request_state::INV; }
-
-bool CACHE::should_stall(const tag_lookup_type& /*handle_pkt*/, STATE state) { return state.state_ == STATE::P; }
-
 std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<request_type>& reqs, bool prefetch)
 {
   auto [pq_count, wq_count, rq_count] = std::tuple{0, 0, 0};
@@ -237,31 +233,105 @@ std::pair<bool, std::vector<int>> CACHE::dispatch_request(const std::vector<requ
   return ret;
 }
 
-template <int level>
-bool CACHE::proceed_request(const tag_lookup_type& handle_pkt)
+bool CACHE::send_pending_reqs(mshr_entry& mshr)
 {
-  enum ret_type { stall = 0, miss = 1, hit = 2 };
+  auto [can_proceed, dispatch_pkts] = dispatch_request(mshr.first.pending_reqs, false);
+  if (!can_proceed) {
+    return false;
+  }
+
+  auto success = true;
+  auto msg_type = std::begin(dispatch_pkts);
+  for (auto& mshr_pkt : mshr.first.pending_reqs) {
+    auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
+    LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
+        champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
+    success =
+        success
+        && (((*msg_type == 0)
+                 ? (channel->add_pq(mshr_pkt))
+                 : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt))
+                                     : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt)) : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt)) : false)))));
+    msg_type++;
+  }
+  mshr.first.pending_reqs.clear();
+  assert(success);
+  return true;
+}
+
+void CACHE::send_pending_resps(CACHE::mshr_entry& mshr)
+{
+  for (auto& resp : mshr.first.pending_resps) {
+    auto* channel = champsim::channel_mapping::idx_to_channel(resp.first.to, resp.first.from);
+    channel->returned.push_back(resp.first);
+    LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), "[ins_id]", mshr.first.reqs.front().instr_id,
+        champsim::channel_mapping::idx_to_component(resp.first.to), _cache_state(mshr.second), _response_name(resp.first));
+  }
+  mshr.first.pending_resps.clear();
+}
+
+std::tuple<uint32_t, std::tuple<CACHE::set_type::iterator, CACHE::set_type::iterator, CACHE::set_type::iterator>>
+CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
+{
+  enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3 };
+  // access cache
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();
   if (pending) {
-    return miss;
+    if (mshr->first.reqs.front().type_ == request_state::PREFETCH && handle_pkt.req.type_ != request_state::PREFETCH) {
+      // Mark the prefetch as useful
+      if (mshr->first.prefetch_from_this) {
+        ++sim_stats.pf_useful;
+      }
+    }
+
+    auto to_allocate = mshr_and_forward_packet<4>(handle_pkt, champsim::cache_block_state{STATE::P});
+    LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]", handle_pkt.instr_id,
+        champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()),
+        "[current-req]", _request_name(mshr->first.reqs.front()), "[req-count]", to_allocate.first.pending_reqs.size());
+    // COLLECT STATS
+    sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.reqs.front().type_), to_allocate.first.cpu});
+    *mshr = mshr_type::merge(*mshr, to_allocate);
+    return {MERGE, {}};
   }
 
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
   auto way = set_end;
+
   if (handle_pkt.req.type_ != request_state::Replacement) {
     way =
         std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
-    const auto pending_replacement = (way != set_end && way->first.pending_replacement != 0);
-    if (pending_replacement) {
-      return stall;
-    }
   } else {
     auto vic_idx = handle_pkt.req.repl_idx;
     way = std::next(set_begin, vic_idx);
-    return miss;
+    CHAMPSIM_ASSERT(vic_idx >= 0 && vic_idx <= static_cast<int32_t>(NUM_SET) && way != set_end && way->first.pending_replacement == 1,
+                    "Error: wrong vic idx:", vic_idx, way->first.pending_replacement, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS));
+  }
+  const auto hit = (way != set_end);
+
+  if (hit && way->first.pending_replacement != 0 && handle_pkt.req.type_ != request_state::Replacement) {
+    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :3)
+    CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
+    return {STALL, {way, set_begin, set_end}};
   }
 
+  if (hit) {
+    CHAMPSIM_ASSERT(way->second.state_ != STATE::I, "Error: unexpected state w/ replacement request:", _cache_state(way->second), _paddress(handle_pkt),
+                    _vaddress(handle_pkt, OFFSET_BITS), _request_name(handle_pkt.req));
+  }
+
+  enum _level { L1 = 1, L2 = 2, L3 = 3, L4 = 4 };
+  const auto redirect = (level == L1)   ? should_redirect<1>(handle_pkt, way->second)
+                        : (level == L3) ? should_redirect<3>(handle_pkt, way->second)
+                                        : should_redirect<4>(handle_pkt, way->second);
+
+  if ((hit && redirect) || !hit) {
+    if (MSHR.size() == MSHR_SIZE) {
+      return {STALL, {way, set_begin, set_end}};
+    }
+  }
+
+  // check if we can lock cache state or current req has the lock
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
     const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
@@ -269,17 +339,15 @@ bool CACHE::proceed_request(const tag_lookup_type& handle_pkt)
       const auto canlock = cache_view.canlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.type_).first;
       if (!canlock) {
         // someone else is holding the lock
-        return stall;
+        return {STALL, {way, set_begin, set_end}};
       }
     }
   }
 
-  const auto hit_ = (way != set_end) && !should_redirect<1>(handle_pkt, way->second);
-  if (hit_) {
-    return hit;
+  if (hit && !redirect) {
+    return {HIT, {way, set_begin, set_end}};
   }
-
-  return stall;
+  return {MISS, {way, set_begin, set_end}};
 }
 
 bool CACHE::handle_fill(const mshr_entry& fill_mshr)

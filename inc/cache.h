@@ -145,6 +145,7 @@ public:
   using STATE = champsim::cache_block_state;
   using cache_line = std::pair<BLOCK, STATE>;
   using mshr_entry = std::pair<mshr_type, STATE>;
+  using set_type = std::vector<cache_line>;
 
 public:
   static uint64_t get_unique_id()
@@ -161,16 +162,17 @@ public:
 
 private:
   template <int level>
+  bool try_hit(const tag_lookup_type& handle_pkt, std::tuple<set_type::iterator, set_type::iterator, set_type::iterator>);
+  template <int level>
   bool try_hit(const tag_lookup_type& handle_pkt);
   bool try_hit(const tag_lookup_type& handle_pkt);
 
-  static bool need_fill(const mshr_entry& mshr);
-  template <bool fill>
-  bool try_retire(mshr_entry& mshr);
   template <int level>
   bool handle_fill(mshr_entry& fill_mshr);
   bool handle_fill(const mshr_entry& fill_mshr);
 
+  template <int level>
+  bool handle_miss(const tag_lookup_type& handle_pkt, std::tuple<set_type::iterator, set_type::iterator, set_type::iterator>);
   template <int level>
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_miss(const tag_lookup_type& handle_pkt);
@@ -186,9 +188,6 @@ private:
 private:
   static BLOCK fill_block(mshr_type mshr, uint32_t metadata);
   static cache_line fill_block(mshr_entry mshr, uint32_t metadata);
-
-  using set_type = std::vector<cache_line>;
-
   static void update_cache_line(set_type::iterator cache_line_, STATE::state state = STATE::P, int64_t owner = -1, bool clear = false, bool add = false,
                                 int64_t sharer = -1);
 
@@ -214,13 +213,13 @@ private:
   std::pair<mshr_entry, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
   template <int level>
   void mshr_and_forward_packet(const response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr);
-  static bool should_stall([[maybe_unused]] const CACHE::tag_lookup_type& handle_pkt, [[maybe_unused]] STATE state);
-  static bool should_block(const request_state& req_state);
   std::pair<bool, std::vector<int>> dispatch_request(const std::vector<request_type>& reqs, bool prefetch = false);
   template <int level>
-  [[nodiscard]] bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
-  template <int level>
-  bool proceed_request(const tag_lookup_type& handle_pkt);
+  bool should_redirect(const CACHE::tag_lookup_type& handle_pkt, STATE state) const;
+  static bool need_fill(const mshr_entry& mshr);
+  std::tuple<uint32_t, std::tuple<set_type::iterator, set_type::iterator, set_type::iterator>> proceed_request(const tag_lookup_type& handle_pkt, int level);
+  void send_pending_resps(mshr_entry& mshr);
+  bool send_pending_reqs(mshr_entry& mshr);
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};
