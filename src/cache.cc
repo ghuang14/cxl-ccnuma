@@ -102,7 +102,7 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
 CACHE::tag_lookup_type::tag_lookup_type(const request_type& req_, bool local_pref, bool skip)
     : from(req_.from), to(req_.to), address(req_.address), v_address(req_.v_address), data(req_.data), ip(req_.ip), instr_id(req_.instr_id),
       pf_metadata(req_.pf_metadata), cpu(req_.cpu), req(req_), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req_.is_translated),
-      instr_depend_on_me(req_.instr_depend_on_me), to_return({})
+      instr_depend_on_me(req_.instr_depend_on_me), to_return(req_.to_return)
 {
 }
 
