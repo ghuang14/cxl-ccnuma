@@ -246,8 +246,11 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
 }
 
 template <>
-inline void CACHE::finish_packet<1>(const response_type& packet)
+inline bool CACHE::finish_packet<1>(const response_type& packet)
 {
+  if (packet.arrival_event > current_time) {
+    return false;
+  }
   auto local_idx = champsim::channel_mapping::component_to_idx(cpu, NAME);
   CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), _name(node, NAME), _paddress(packet),
                   champsim::channel_mapping::idx_to_component(packet.from), champsim::channel_mapping::idx_to_component(packet.to), _response_name(packet),
@@ -264,6 +267,7 @@ inline void CACHE::finish_packet<1>(const response_type& packet)
       champsim::channel_mapping::idx_to_component(packet.from), _cache_state(mshr->second), _response_name(packet));
   // insert response packet into pending_resp, decide if the mshr is finalized
   mshr_and_forward_packet<1>(packet, mshr);
+  return true;
 }
 
 template <>
@@ -469,7 +473,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
       LOG(_name(node, NAME), _send, _resp, "[v_addr]", response.v_address, _vaddress(response, OFFSET_BITS), _paddress(response),
           champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second), _response_name(response));
       auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-      channel->returned.push_back(response);
+      channel->add_returned(response, current_time);
     }
 
     way->first.dirty |= (handle_pkt.req.type_ == request_state::WRITE);
@@ -597,12 +601,11 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
     auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
     LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
         champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    success =
-        success
-        && (((*msg_type == 0)
-                 ? (channel->add_pq(mshr_pkt))
-                 : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt))
-                                     : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt)) : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt)) : false)))));
+    success = success
+              && (((*msg_type == 0) ? (channel->add_pq(mshr_pkt, current_time))
+                                    : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt, current_time))
+                                                        : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt, current_time))
+                                                                            : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt, current_time)) : false)))));
     msg_type++;
   }
   to_allocate.first.pending_reqs.clear();
@@ -612,7 +615,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
         champsim::channel_mapping::idx_to_component(fwd_resp.first.to), champsim::channel_mapping::idx_to_component(fwd_resp.first.from),
         _response_name(fwd_resp.first));
     auto* channel = champsim::channel_mapping::idx_to_channel(fwd_resp.first.to, fwd_resp.first.from);
-    channel->returned.push_back(fwd_resp.first);
+    channel->add_returned(fwd_resp.first, current_time);
   }
   to_allocate.first.pending_resps.clear();
 
@@ -642,9 +645,10 @@ long CACHE::cache_operate<1>()
   }
 
   // handle responses from lower & upper levels
-  std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet<1>(pkt); });
-  progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
-  lower_level->returned.clear();
+  auto return_pkt_end =
+      std::find_if_not(std::begin(lower_level->returned), std::end(lower_level->returned), [this](const auto& x) { return this->finish_packet<1>(x); });
+  progress += std::distance(std::begin(lower_level->returned), return_pkt_end);
+  lower_level->returned.erase(std::begin(lower_level->returned), return_pkt_end);
 
   // Finish translations
   if (lower_translate != nullptr) {
@@ -666,8 +670,8 @@ long CACHE::cache_operate<1>()
   const champsim::bandwidth::maximum_type bandwidth_from_tag_checks{champsim::to_underlying(MAX_TAG) * (long)(HIT_LATENCY / clock_period)
                                                                     - (long)std::size(inflight_tag_check)};
   champsim::bandwidth initiate_tag_bw{std::clamp(bandwidth_from_tag_checks, champsim::bandwidth::maximum_type{0}, MAX_TAG)};
-  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE))](const auto& entry) {
-    return avail || entry.is_translated;
+  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE)), this](const auto& entry) {
+    return entry.arrival_event <= current_time && (avail || entry.is_translated);
   };
   auto stash_bandwidth_consumed =
       champsim::transform_while_n(translation_stash, std::back_inserter(inflight_tag_check), initiate_tag_bw, is_translated, initiate_tag_check());
@@ -704,9 +708,9 @@ long CACHE::cache_operate<1>()
     }
   }
 
-  auto pq_bandwidth_consumed =
-      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, [](auto& x) { return x; });
-  initiate_tag_bw.consume(pq_bandwidth_consumed);
+  // auto pq_bandwidth_consumed =
+  //     champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, [](auto& x) { return x; });
+  // initiate_tag_bw.consume(pq_bandwidth_consumed);
 
   std::for_each(std::begin(inflight_tag_check), std::end(inflight_tag_check), [this](auto& x) { this->issue_translation(x); });
   std::for_each(std::begin(translation_stash), std::end(translation_stash), [this](auto& x) { this->issue_translation(x); });

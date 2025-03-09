@@ -286,7 +286,7 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
                std::size(fetch_packet.instr_depend_on_me), begin->ready_time.time_since_epoch() / clock_period);
   }
 
-  return L1I_bus.issue_read(fetch_packet);
+  return L1I_bus.issue_read(fetch_packet, current_time);
 }
 
 long O3_CPU::promote_to_decode()
@@ -624,7 +624,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   }
 
   // LOG(name(), cpu, "LSQ", "complete_store", data_packet.instr_id, data_packet.v_address);
-  return L1D_bus.issue_write(data_packet);
+  return L1D_bus.issue_write(data_packet, current_time);
 }
 
 bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
@@ -643,7 +643,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
 
   // LOG(name(), cpu, "LSQ", "execute_load", data_packet.instr_id, data_packet.v_address);
   // time_stats.insert({lq_entry.instr_id, current_time.time_since_epoch() / clock_period});
-  return L1D_bus.issue_read(data_packet);
+  return L1D_bus.issue_read(data_packet, current_time);
 }
 
 void O3_CPU::do_complete_execution(ooo_model_instr& instr)
@@ -849,7 +849,7 @@ void LSQ_ENTRY::finish(ooo_model_instr& rob_entry) const
   }
 }
 
-bool CacheBus::issue_read(request_type data_packet)
+bool CacheBus::issue_read(request_type data_packet, champsim::chrono::clock::time_point current_time)
 {
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
@@ -859,12 +859,12 @@ bool CacheBus::issue_read(request_type data_packet)
   data_packet.coh_access_id.first = CACHE::get_unique_id();
   data_packet.coh_access_id.second = data_packet.to;
 
-  bool ret = lower_level->add_rq(data_packet);
+  bool ret = lower_level->add_rq(data_packet, current_time);
 
   return ret;
 }
 
-bool CacheBus::issue_write(request_type data_packet)
+bool CacheBus::issue_write(request_type data_packet, champsim::chrono::clock::time_point current_time)
 {
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
@@ -874,7 +874,7 @@ bool CacheBus::issue_write(request_type data_packet)
   data_packet.coh_access_id.first = CACHE::get_unique_id();
   data_packet.coh_access_id.second = data_packet.to;
 
-  bool ret = lower_level->add_wq(data_packet);
+  bool ret = lower_level->add_wq(data_packet, current_time);
 
   return ret;
 }

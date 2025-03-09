@@ -476,6 +476,22 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     }
   }
 
+  // init channel link latency
+  // per node LLC <--> per node RC
+  {
+    for (auto& llc : llcs) {
+      llc.first.get().lower_level->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+      llc.first.get().lower_level_in_req->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+    }
+  }
+  // per node RC <--> cluster DIR
+  {
+    for (auto& per_node_rc : per_node_rcs) {
+      per_node_rc.first.get().get_cluster_dir_lower_level()->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::RC_DIR);
+      per_node_rc.first.get().get_cluster_dir_lower_level_in_req()->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::RC_DIR);
+    }
+  }
+
   // init channel mapping
   // cpu -> l1i/l1d
   LOG("Reconfigure cpu->l1i/l1d...");

@@ -178,7 +178,7 @@ private:
   bool handle_miss(const tag_lookup_type& handle_pkt);
 
   template <int level>
-  void finish_packet(const response_type& packet);
+  bool finish_packet(const response_type& packet);
   void finish_packet(const response_type& packet);
 
   void finish_translation(const response_type& packet);

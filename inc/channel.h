@@ -27,6 +27,7 @@
 #include "access_type.h"
 #include "address.h"
 #include "champsim.h"
+#include "chrono.h"
 
 namespace champsim
 {
@@ -49,6 +50,10 @@ struct cache_queue_stats {
 
 class channel
 {
+public:
+  champsim::chrono::picoseconds link_latency{0};
+
+private:
   struct response;
   struct request {
     uint32_t from{std::numeric_limits<uint32_t>::max()};
@@ -104,6 +109,7 @@ class channel
     bool dirty{false};
     int32_t repl_idx{-1};
     std::pair<uint64_t, uint32_t> coh_access_id{0, 0};
+    champsim::chrono::clock::time_point arrival_event{champsim::chrono::clock::time_point::max()};
   };
 
   struct response {
@@ -137,10 +143,11 @@ class channel
       NUM_TYPES,
     } type_{None};
     bool dirty{false};
+    champsim::chrono::clock::time_point arrival_event{champsim::chrono::clock::time_point::max()};
   };
 
   template <typename R>
-  bool do_add_queue(R& queue, std::size_t queue_size, const typename R::value_type& packet);
+  bool do_add_queue(R& queue, std::size_t queue_size, const typename R::value_type& packet, champsim::chrono::clock::time_point current_time);
 
   std::size_t RQ_SIZE = std::numeric_limits<std::size_t>::max();
   std::size_t PQ_SIZE = std::numeric_limits<std::size_t>::max();
@@ -164,10 +171,12 @@ public:
   channel(std::size_t rq_size, std::size_t pq_size, std::size_t wq_size, champsim::data::bits offset_bits, bool match_offset);
   channel(const channel& chan) : channel(chan.RQ_SIZE, chan.PQ_SIZE, chan.WQ_SIZE, chan.OFFSET_BITS, chan.match_offset_bits){};
 
-  bool add_rq(const request_type& packet);
-  bool add_wq(const request_type& packet);
-  bool add_pq(const request_type& packet);
-  bool add_coh_req(const request_type& packet);
+  bool add_rq(const request_type& packet, champsim::chrono::clock::time_point event_cycle);
+  bool add_wq(const request_type& packet, champsim::chrono::clock::time_point event_cycle);
+  bool add_pq(const request_type& packet, champsim::chrono::clock::time_point event_cycle);
+  bool add_coh_req(const request_type& packet, champsim::chrono::clock::time_point event_cycle);
+
+  bool add_returned(response_type& packet, champsim::chrono::clock::time_point event_cycle);
 
   [[nodiscard]] std::size_t rq_occupancy() const;
   [[nodiscard]] std::size_t wq_occupancy() const;

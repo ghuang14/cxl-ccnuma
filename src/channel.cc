@@ -16,11 +16,14 @@
 
 #include "channel.h"
 
+#include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <fmt/core.h>
 
 #include "cache.h"
 #include "champsim.h"
+#include "chrono.h"
 #include "instruction.h"
 #include "logger.hpp"
 #include "util/to_underlying.h" // for to_underlying
@@ -116,7 +119,7 @@ void champsim::channel::check_collision()
 }
 
 template <typename R>
-bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typename R::value_type& packet)
+bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typename R::value_type& packet, champsim::chrono::clock::time_point current_time)
 {
   // check occupancy
   if (std::size(queue) >= queue_size) {
@@ -125,13 +128,14 @@ bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typ
 
   // Insert the packet ahead of the translation misses
   auto fwd_pkt = packet;
+  fwd_pkt.arrival_event = current_time + link_latency;
   fwd_pkt.forward_checked = false;
   queue.push_back(fwd_pkt);
 
   return true;
 }
 
-bool champsim::channel::add_rq(const request_type& packet)
+bool champsim::channel::add_rq(const request_type& packet, champsim::chrono::clock::time_point event_cycle)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_rq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
@@ -140,7 +144,7 @@ bool champsim::channel::add_rq(const request_type& packet)
 
   sim_stats.RQ_ACCESS++;
 
-  auto result = do_add_queue(RQ, RQ_SIZE, packet);
+  auto result = do_add_queue(RQ, RQ_SIZE, packet, event_cycle);
 
   if (result) {
     sim_stats.RQ_TO_CACHE++;
@@ -151,7 +155,7 @@ bool champsim::channel::add_rq(const request_type& packet)
   return result;
 }
 
-bool champsim::channel::add_wq(const request_type& packet)
+bool champsim::channel::add_wq(const request_type& packet, champsim::chrono::clock::time_point event_cycle)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_wq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
@@ -160,7 +164,7 @@ bool champsim::channel::add_wq(const request_type& packet)
 
   sim_stats.WQ_ACCESS++;
 
-  auto result = do_add_queue(WQ, WQ_SIZE, packet);
+  auto result = do_add_queue(WQ, WQ_SIZE, packet, event_cycle);
 
   if (result) {
     sim_stats.WQ_TO_CACHE++;
@@ -171,7 +175,7 @@ bool champsim::channel::add_wq(const request_type& packet)
   return result;
 }
 
-bool champsim::channel::add_pq(const request_type& packet)
+bool champsim::channel::add_pq(const request_type& packet, champsim::chrono::clock::time_point event_cycle)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_pq] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
@@ -181,7 +185,7 @@ bool champsim::channel::add_pq(const request_type& packet)
   sim_stats.PQ_ACCESS++;
 
   auto fwd_pkt = packet;
-  auto result = do_add_queue(PQ, PQ_SIZE, fwd_pkt);
+  auto result = do_add_queue(PQ, PQ_SIZE, fwd_pkt, event_cycle);
   if (result) {
     sim_stats.PQ_TO_CACHE++;
   } else {
@@ -191,7 +195,7 @@ bool champsim::channel::add_pq(const request_type& packet)
   return result;
 }
 
-bool champsim::channel::add_coh_req(const request_type& packet)
+bool champsim::channel::add_coh_req(const request_type& packet, champsim::chrono::clock::time_point event_cycle)
 {
   if constexpr (champsim::debug_print) {
     fmt::print("[channel_coh_req] {} instr_id: {} address: {} v_address: {} type: {}\n", __func__, packet.instr_id, packet.address, packet.v_address,
@@ -199,12 +203,25 @@ bool champsim::channel::add_coh_req(const request_type& packet)
   }
 
   auto fwd_pkt = packet;
-  auto result = do_add_queue(COH_REQ, COH_REQ_SIZE, fwd_pkt);
+  auto result = do_add_queue(COH_REQ, COH_REQ_SIZE, fwd_pkt, event_cycle);
   if (!result) {
     LOG("Warn: unexpected full COH_REQ queue");
   }
   return result;
 }
+
+bool champsim::channel::add_returned(champsim::channel::response_type& packet, champsim::chrono::clock::time_point event_cycle)
+{
+  if constexpr (champsim::debug_print) {
+    fmt::print("[channel_returned] {} address: {} v_address: {} type: {}\n", __func__, packet.address, packet.v_address,
+               response_state_names.at(champsim::to_underlying(packet.type_)));
+  }
+
+  packet.arrival_event = event_cycle + link_latency;
+  returned.push_back(packet);
+  return true;
+}
+bool pop_returned(champsim::chrono::clock::time_point event_cycle);
 
 std::size_t champsim::channel::rq_occupancy() const { return std::size(RQ); }
 

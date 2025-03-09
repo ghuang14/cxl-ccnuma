@@ -181,7 +181,7 @@ void CACHE::update_cache_line(set_type::iterator cache_line_, STATE::state state
       cache_line_->first.sharers.insert(static_cast<uint32_t>(sharer));
     } else {
       CHAMPSIM_ASSERT(cache_line_->first.sharers.find(static_cast<uint32_t>(sharer)) != cache_line_->first.sharers.end(), "Error: erase sharer", sharer,
-                      champsim::channel_mapping::idx_to_component(sharer), "not exists:", _paddress(cache_line_->first),
+                      champsim::channel_mapping::idx_to_component(static_cast<uint32_t>(sharer)), "not exists:", _paddress(cache_line_->first),
                       _vaddress(cache_line_->first, champsim::data::bits{LOG2_BLOCK_SIZE}), _cache_state(cache_line_->second));
       cache_line_->first.sharers.erase(static_cast<uint32_t>(sharer));
     }
@@ -246,12 +246,11 @@ bool CACHE::send_pending_reqs(mshr_entry& mshr)
     auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
     LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
         champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    success =
-        success
-        && (((*msg_type == 0)
-                 ? (channel->add_pq(mshr_pkt))
-                 : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt))
-                                     : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt)) : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt)) : false)))));
+    success = success
+              && (((*msg_type == 0) ? (channel->add_pq(mshr_pkt, current_time))
+                                    : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt, current_time))
+                                                        : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt, current_time))
+                                                                            : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt, current_time)) : false)))));
     msg_type++;
   }
   mshr.first.pending_reqs.clear();
@@ -263,7 +262,7 @@ void CACHE::send_pending_resps(CACHE::mshr_entry& mshr)
 {
   for (auto& resp : mshr.first.pending_resps) {
     auto* channel = champsim::channel_mapping::idx_to_channel(resp.first.to, resp.first.from);
-    channel->returned.push_back(resp.first);
+    channel->add_returned(resp.first, current_time);
     LOG(_name(node, NAME), _send, _resp, _vaddress(resp.first, OFFSET_BITS), _paddress(resp.first), "[ins_id]", mshr.first.reqs.front().instr_id,
         champsim::channel_mapping::idx_to_component(resp.first.to), _cache_state(mshr.second), _response_name(resp.first));
   }
@@ -556,7 +555,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       auto way = get_way(handle_pkt.address);
       assert(way.value()->first.pending_replacement == 1);
       if (way.value()->first.dirty) {
-        auto success = lower_level->add_wq(mshr_pkt);
+        auto success = lower_level->add_wq(mshr_pkt, current_time);
         assert(success);
         way.value()->first.dirty = false;
       }
@@ -605,11 +604,11 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
         replacement_packet.pf_metadata = vic_way->first.pf_metadata;
         replacement_packet.response_requested = false;
 
-        bool success = lower_level->add_coh_req(replacement_packet);
+        bool success = lower_level->add_coh_req(replacement_packet, current_time);
         assert(success);
       }
 
-      bool success = send_to_pq ? lower_level->add_pq(mshr_pkt) : lower_level->add_rq(mshr_pkt);
+      bool success = send_to_pq ? lower_level->add_pq(mshr_pkt, current_time) : lower_level->add_rq(mshr_pkt, current_time);
       assert(success);
     }
     MSHR.emplace_back(std::move(to_allocate));
@@ -926,7 +925,7 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
     fwd_pkt.is_translated = true;
     fwd_pkt.to_return = {&lower_translate->returned};
 
-    q_entry.translate_issued = lower_translate->add_rq(fwd_pkt);
+    q_entry.translate_issued = lower_translate->add_rq(fwd_pkt, current_time);
     if constexpr (champsim::debug_print) {
       if (q_entry.translate_issued) {
         fmt::print("[TRANSLATE] do_issue_translation instr_id: {} paddr: {} vaddr: {} type: {}\n", q_entry.instr_id, q_entry.address, q_entry.v_address,

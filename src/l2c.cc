@@ -454,8 +454,11 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<2>(const CACHE::tag_lookup_type
 }
 
 template <>
-inline void CACHE::finish_packet<2>(const response_type& packet)
+inline bool CACHE::finish_packet<2>(const response_type& packet)
 {
+  if (packet.arrival_event > current_time) {
+    return false;
+  }
   auto local_idx = champsim::channel_mapping::component_to_idx(cpu, NAME);
   CHAMPSIM_ASSERT((packet.from != local_idx && packet.to == local_idx), _name(node, NAME), _paddress(packet),
                   champsim::channel_mapping::idx_to_component(packet.from), champsim::channel_mapping::idx_to_component(packet.to), _response_name(packet),
@@ -472,6 +475,7 @@ inline void CACHE::finish_packet<2>(const response_type& packet)
   LOG(_name(node, NAME), _recv, _resp, _vaddress(packet, OFFSET_BITS), _paddress(packet), champsim::channel_mapping::idx_to_component(packet.from),
       _cache_state(mshr->second), _response_name(packet));
   mshr_and_forward_packet<2>(packet, mshr);
+  return true;
 }
 
 template <>
@@ -899,7 +903,7 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
       LOG(_name(node, NAME), _send, _req, _vaddress(replacement_packet, OFFSET_BITS), _paddress(replacement_packet),
           champsim::channel_mapping::idx_to_component(replacement_packet.from), _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]",
           vic_way_idx, "[cur-req]", _request_name(to_allocate.first.reqs.front()));
-      bool success = lower_level->add_coh_req(replacement_packet);
+      bool success = lower_level->add_coh_req(replacement_packet, current_time);
       assert(success);
     }
   } else {
@@ -926,12 +930,11 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
     auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
     LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
         champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    success =
-        success
-        && (((*msg_type == 0)
-                 ? (channel->add_pq(mshr_pkt))
-                 : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt))
-                                     : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt)) : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt)) : false)))));
+    success = success
+              && (((*msg_type == 0) ? (channel->add_pq(mshr_pkt, current_time))
+                                    : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt, current_time))
+                                                        : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt, current_time))
+                                                                            : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt, current_time)) : false)))));
     msg_type++;
   }
   assert(success);
@@ -966,7 +969,10 @@ long CACHE::cache_operate<2>()
   }
 
   // handle responses from lower & upper levels
-  std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet<2>(pkt); });
+  std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) {
+    auto ret = this->finish_packet<2>(pkt);
+    assert(ret);
+  });
   progress += std::distance(std::cbegin(lower_level->returned), std::cend(lower_level->returned));
   lower_level->returned.clear();
 

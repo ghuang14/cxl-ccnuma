@@ -9,6 +9,7 @@
 
 #include "champsim.h"
 #include "channel.h"
+#include "chrono.h"
 #include "macro.hpp"
 
 #ifdef CHAMPSIM_MODULE
@@ -40,18 +41,21 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(BaseCompo
 
 class channel_mapping
 {
+public:
   enum TRANS_LATENCY {
     CPU_L1 = 0,
-    L1_LLC = 2,
+    L1_LLC = 0,
     LLC_RC = 4,
-    RC_RC = 70,
+    RC_RC = 0,
     RC_DIR = 70,
     DIR_RC = 0,
     DIR_DRAM = 0,
     RC_DRAM = 0,
   };
 
-public:
+  // static constexpr champsim::chrono::picoseconds clock_period{250};
+  static champsim::chrono::picoseconds link_latency(TRANS_LATENCY latency) { return champsim::chrono::nanoseconds{latency}; }
+
   inline static uint32_t component_to_idx(uint32_t id, const std::string& name)
   {
     static std::array<std::pair<std::string, uint32_t>, static_cast<std::size_t>(BaseComponent::NUM_COMPONENTS)> component_type{{

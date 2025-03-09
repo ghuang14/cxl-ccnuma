@@ -132,7 +132,7 @@ long DRAM_CHANNEL::operate()
           response.from = pr.second;
           response.to = pr.first;
           auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-          channel->returned.push_back(response);
+          channel->add_returned(response, current_time);
         }
 
         ++progress;
@@ -147,7 +147,7 @@ long DRAM_CHANNEL::operate()
           response.from = pr.second;
           response.to = pr.first;
           auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-          channel->returned.push_back(response);
+          channel->add_returned(response, current_time);
         }
         ++progress;
       }
@@ -187,7 +187,7 @@ long DRAM_CHANNEL::finish_dbus_request()
       LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           champsim::channel_mapping::idx_to_component(response.from), champsim::channel_mapping::idx_to_component(response.to));
       auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-      channel->returned.push_back(response);
+      channel->add_returned(response, current_time);
     }
 
     active_request->valid = false;
@@ -500,7 +500,7 @@ void DRAM_CHANNEL::check_read_collision()
           response.from = pr.second;
           response.to = pr.first;
           auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-          channel->returned.push_back(response);
+          channel->add_returned(response, current_time);
         }
 
         rq_it->reset();

@@ -122,7 +122,7 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.from = champsim::channel_mapping::component_to_idx(packet.cpu, "PTW");
   packet.to = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
 
-  bool success = lower_level->add_rq(packet);
+  bool success = lower_level->add_rq(packet, current_time);
   if (success) {
     return source;
   }
