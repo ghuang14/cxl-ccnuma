@@ -789,14 +789,14 @@ long CACHE::directory_operate()
   champsim::bandwidth req_handle_bw{MAX_TAG};
   auto tag_check_ready_end = std::stable_partition(std::begin(coherence_stash), std::end(coherence_stash), [is_ready](const auto& x) { return is_ready(x); });
   auto req_ready_end = champsim::proceed_until_n(std::begin(coherence_stash), tag_check_ready_end, req_handle_bw, request_handler);
-  req_handle_bw.consume(std::distance(std::begin(coherence_stash), tag_check_ready_end));
+  req_handle_bw.consume(std::distance(std::begin(coherence_stash), req_ready_end));
   coherence_stash.erase(std::begin(coherence_stash), req_ready_end);
 
   tag_check_ready_end =
       std::stable_partition(std::begin(inflight_tag_check), std::end(inflight_tag_check), [is_ready, this](const auto& x) { return is_ready(x); });
   champsim::bandwidth tag_check_bw{MAX_TAG};
   req_ready_end = champsim::proceed_until_n(std::begin(inflight_tag_check), std::end(inflight_tag_check), tag_check_bw, request_handler);
-  tag_check_bw.consume(std::distance(std::begin(inflight_tag_check), tag_check_ready_end));
+  tag_check_bw.consume(std::distance(std::begin(inflight_tag_check), req_ready_end));
   inflight_tag_check.erase(std::begin(inflight_tag_check), req_ready_end);
 
   impl_prefetcher_cycle_operate();
