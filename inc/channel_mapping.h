@@ -45,9 +45,9 @@ public:
   enum TRANS_LATENCY {
     CPU_L1 = 0,
     L1_LLC = 0,
-    LLC_RC = 4,
+    LLC_RC = 0,
     RC_RC = 0,
-    RC_DIR = 70,
+    RC_DIR = 40,
     DIR_RC = 0,
     DIR_DRAM = 0,
     RC_DRAM = 0,
