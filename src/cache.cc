@@ -20,9 +20,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
-#include <iomanip>
 #include <limits>
-#include <numeric>
 #include <regex>
 #include <fmt/core.h>
 
@@ -31,8 +29,6 @@
 #include "channel_mapping.h"
 #include "chrono.h"
 #include "deadlock.h"
-#include "instruction.h"
-#include "logger.hpp"
 #include "macro.hpp"
 #include "util/algorithm.h"
 #include "util/bits.h"
@@ -572,17 +568,23 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       // find victim
       auto [set_begin, set_end] = get_set_span(handle_pkt.address);
       auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return (!x.first.valid && !x.first.pending_replacement); });
-      while (vic_way == set_end || vic_way->first.pending_replacement != 0) {
+      int retry = 0;
+      while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
         vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
                                                         handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
         const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
         // update replacement stat to prevent it choose this cache line again
         impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
                                       translate_request_state(handle_pkt.req.type_), true);
+        retry++;
       }
       assert(set_begin <= vic_way && vic_way <= set_end);
       assert(vic_way != set_end /* || handle_pkt.req.type_ != request_state::WRITE*/);
-      assert(vic_way->first.pending_replacement == 0);
+      if (vic_way->first.pending_replacement != 0) {
+        LOG(_name(node, NAME), " retrying replacement for address:", _paddress(handle_pkt), " v_address:", _vaddress(handle_pkt, OFFSET_BITS),
+            " retry count:", retry, " current time:", current_time.time_since_epoch() / clock_period);
+        return false;
+      }
       const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
       to_allocate.first.replacement_idx = static_cast<int32_t>(vic_way_idx);
       if (!vic_way->first.valid || !vic_way->first.dirty) {
