@@ -564,7 +564,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
       request_type replacement_packet;
       replacement_packet.repl_idx = static_cast<int32_t>(vic_way_idx);
       replacement_packet.coh_access_id.first = get_unique_id();
-      replacement_packet.coh_access_id.second = handle_pkt.to;
+      replacement_packet.coh_access_id.second = champsim::channel_mapping::component_to_idx(node, "LLC"); // should let lower level cache to release the lock
 
       replacement_packet.from = handle_pkt.from;
       replacement_packet.to = handle_pkt.to;

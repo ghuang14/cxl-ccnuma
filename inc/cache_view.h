@@ -145,7 +145,7 @@ public:
       auto end = level == 0 ? 1 : (level == 1 ? per_cluster_node_count_ : per_node_cpu_count_ * per_cluster_node_count_);
       for (uint32_t node_id = 0; node_id < end; node_id++) {
         if (cache_meta.valid[level][node_id] && cache_meta.mem_access_id[level][node_id] == mem_access_id
-            && cache_meta.init_cache_id[level][node_id] == cache_id) {
+            && cache_meta.init_cache_id[level][node_id] == cache_id) { // note: init_cache_id store the id that should be responsible for releasing the lock
           valid_copies.emplace_back(level, node_id);
         }
       }

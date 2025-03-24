@@ -7,6 +7,7 @@
 #include <deque>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <fmt/core.h>
@@ -362,6 +363,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<3>(const CACHE::tag_lookup_type
       to_allocate.second.state_ = STATE::I;
       fwd_pkt.type_ = request_type::PUTX;
       fwd_pkt.dirty = way->first.dirty;
+      fwd_pkt.response_requested = false;
       to_allocate.first.tofill_owner = std::numeric_limits<uint32_t>::max();
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_dirty = false;
@@ -840,6 +842,11 @@ inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt, std::tuple<set_
       auto& cache_view = get_cache_view();
       cache_view.remove_valid(way->first.address, handle_pkt.to);
     }
+    {
+      // try_unlock if current req if finished
+      auto& cache_view = get_cache_view();
+      cache_view.tryunlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_);
+    }
   }
 
   return true;
@@ -912,7 +919,7 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
       request_type replacement_packet;
       replacement_packet.repl_idx = static_cast<int32_t>(vic_way_idx);
       replacement_packet.coh_access_id.first = get_unique_id();
-      replacement_packet.coh_access_id.second = handle_pkt.to;
+      replacement_packet.coh_access_id.second = champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR");
 
       replacement_packet.from = handle_pkt.from;
       replacement_packet.to = handle_pkt.to;
