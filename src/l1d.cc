@@ -514,7 +514,6 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
     auto& cache_view = get_cache_view();
     auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
     if (!own) {
-      // DEBUG(gh14): try_hit should trylock since non-L1 hit would change global cache state
       auto locked =
           cache_view.trylock(handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_);
       CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
