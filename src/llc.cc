@@ -1107,8 +1107,23 @@ long CACHE::cache_operate<3>()
   inflight_tag_check.erase(std::begin(inflight_tag_check), req_ready_end);
 
   impl_prefetcher_cycle_operate();
-  if ((current_time.time_since_epoch() / clock_period) % 10000 == 0) {
-    LOG("Cycle:", current_time.time_since_epoch() / clock_period, NAME, cpu, MSHR.size());
+  if ((current_time.time_since_epoch() / clock_period) % 10000 == 0 && NAME.find("cluster") == std::string::npos) {
+    LOG("Cycle:", current_time.time_since_epoch() / clock_period, NAME, cpu, MSHR.size(), translation_stash.size(), inflight_tag_check.size(),
+        coherence_stash.size(), MSHR.size(), upper_levels.front()->COH_REQ.size());
+    for (auto& pending_req : translation_stash) {
+      LOG(" PENDING:", pending_req.address.slice_upper(OFFSET_BITS), pending_req.address, pending_req.v_address, _request_name(pending_req.req),
+          pending_req.is_translated, champsim::channel_mapping::idx_to_component(pending_req.from),
+          champsim::channel_mapping::idx_to_component(pending_req.to));
+    }
+    for (auto& pending_req : inflight_tag_check) {
+      LOG(" INFLIGHT:", pending_req.address.slice_upper(OFFSET_BITS), pending_req.address, pending_req.v_address, _request_name(pending_req.req),
+          pending_req.is_translated, champsim::channel_mapping::idx_to_component(pending_req.from),
+          champsim::channel_mapping::idx_to_component(pending_req.to));
+    }
+    for (auto& pending_coh : coherence_stash) {
+      LOG(" COH:", pending_coh.address.slice_upper(OFFSET_BITS), pending_coh.address, pending_coh.v_address, _request_name(pending_coh.req),
+          champsim::channel_mapping::idx_to_component(pending_coh.from), champsim::channel_mapping::idx_to_component(pending_coh.to));
+    }
     for (auto& mshr : MSHR) {
       LOG("MSHR:", mshr.first.address.slice_upper(OFFSET_BITS), mshr.first.address, cache_block_state_names.at(champsim::to_underlying(mshr.second.state_)),
           mshr.first.replacement_idx, mshr.first.reqs.size(), mshr.first.pending_resps.size(), mshr.first.reqs.front().to_return.size(),

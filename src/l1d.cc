@@ -263,10 +263,12 @@ inline bool CACHE::finish_packet<1>(const response_type& packet)
     assert(0);
   }
 
-  LOG(_name(node, NAME), _recv, _resp, "[v_addr]", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet),
-      champsim::channel_mapping::idx_to_component(packet.from), _cache_state(mshr->second), _response_name(packet));
+  const auto state_ = mshr->second;
   // insert response packet into pending_resp, decide if the mshr is finalized
   mshr_and_forward_packet<1>(packet, mshr);
+  LOG(_name(node, NAME), _recv, _resp, "[v_addr]", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet),
+      champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
+      _request_name(mshr->first.reqs.front()));
   return true;
 }
 
@@ -282,8 +284,6 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     assert(vic_way != set_end);
     if (vic_way->first.pending_replacement != 3) {
       // replacement on-going
-      LOG("DEBUG::1", _paddress(mshr.first), _vaddress(mshr.first, OFFSET_BITS), _cache_state(mshr.second), _request_name(mshr.first.reqs.front()),
-          _cache_state(vic_way->second), _paddress(vic_way->first), _vaddress(vic_way->first, OFFSET_BITS), vic_way->first.pending_replacement);
       return false;
     }
 
@@ -674,7 +674,14 @@ long CACHE::cache_operate<1>()
     return entry.arrival_event <= current_time && (avail || entry.is_translated);
   };
   auto stash_bandwidth_consumed =
-      champsim::transform_while_n(translation_stash, std::back_inserter(inflight_tag_check), initiate_tag_bw, is_translated, initiate_tag_check());
+      champsim::transform_while_n(translation_stash, std::back_inserter(inflight_tag_check), initiate_tag_bw, is_translated,
+                                  [this, time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)](const auto& entry) {
+                                    CACHE::tag_lookup_type retval{entry};
+                                    retval.event_cycle = time;
+                                    LOG(_name(node, NAME), "[MOV_TRANS]" _recv, _req, _vaddress(entry, OFFSET_BITS), _paddress(entry), entry.v_address,
+                                        champsim::channel_mapping::idx_to_component(entry.from), _request_name(entry.req));
+                                    return retval;
+                                  });
   initiate_tag_bw.consume(stash_bandwidth_consumed);
 
   std::vector<long long> channels_bandwidth_consumed{};
@@ -691,7 +698,14 @@ long CACHE::cache_operate<1>()
     for (auto q : {std::ref(ul->COH_REQ), std::ref(ul->WQ), std::ref(ul->RQ), std::ref(ul->PQ)}) {
       champsim::bandwidth per_upper_tag_bw{std::min(per_upper_bandwidth, champsim::bandwidth::maximum_type{initiate_tag_bw.amount_remaining()})};
       auto bandwidth_consumed =
-          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate, initiate_tag_check());
+          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate,
+                                      [this, time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)](const auto& entry) {
+                                        LOG(_name(node, NAME), "[INIT_REQ]", _recv, _req, _vaddress(entry, OFFSET_BITS), _paddress(entry), entry.v_address,
+                                            champsim::channel_mapping::idx_to_component(entry.from), _request_name(entry));
+                                        CACHE::tag_lookup_type retval{entry};
+                                        retval.event_cycle = time;
+                                        return retval;
+                                      });
       channels_bandwidth_consumed.push_back(bandwidth_consumed);
       initiate_tag_bw.consume(bandwidth_consumed);
     }
@@ -724,6 +738,9 @@ long CACHE::cache_operate<1>()
     enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3 };
     auto [handle_type, handled_meta] = proceed_request(x, 1);
     auto handled = true;
+    LOG(_name(node, NAME), "[HANDLE]", _recv, _req, _vaddress(x, OFFSET_BITS), _paddress(x), x.v_address, champsim::channel_mapping::idx_to_component(x.from),
+        champsim::channel_mapping::idx_to_component(x.to), _request_name(x.req),
+        handle_type == STALL ? "STALL" : (handle_type == HIT ? "HIT" : (handle_type == MISS ? "MISS" : "MERGE")));
     if (handle_type == STALL) {
       handled = false;
     } else if (handle_type == HIT) {
@@ -753,8 +770,23 @@ long CACHE::cache_operate<1>()
   inflight_tag_check.erase(std::begin(inflight_tag_check), req_ready_end);
 
   impl_prefetcher_cycle_operate();
-  if ((current_time.time_since_epoch() / clock_period) % 10000 == 0) {
-    LOG("Cycle:", current_time.time_since_epoch() / clock_period, NAME, cpu, MSHR.size());
+  if ((current_time.time_since_epoch() / clock_period) % 10000 == 0 && NAME.find("cluster") == std::string::npos) {
+    LOG("Cycle:", current_time.time_since_epoch() / clock_period, NAME, cpu, MSHR.size(), translation_stash.size(), inflight_tag_check.size(),
+        coherence_stash.size(), MSHR.size(), upper_levels.front()->COH_REQ.size());
+    for (auto& pending_req : translation_stash) {
+      LOG(" PENDING:", pending_req.address.slice_upper(OFFSET_BITS), pending_req.address, pending_req.v_address, _request_name(pending_req.req),
+          pending_req.is_translated, champsim::channel_mapping::idx_to_component(pending_req.from),
+          champsim::channel_mapping::idx_to_component(pending_req.to));
+    }
+    for (auto& pending_req : inflight_tag_check) {
+      LOG(" INFLIGHT:", pending_req.address.slice_upper(OFFSET_BITS), pending_req.address, pending_req.v_address, _request_name(pending_req.req),
+          pending_req.is_translated, champsim::channel_mapping::idx_to_component(pending_req.from),
+          champsim::channel_mapping::idx_to_component(pending_req.to));
+    }
+    for (auto& pending_coh : coherence_stash) {
+      LOG(" COH:", pending_coh.address.slice_upper(OFFSET_BITS), pending_coh.address, pending_coh.v_address, _request_name(pending_coh.req),
+          champsim::channel_mapping::idx_to_component(pending_coh.from), champsim::channel_mapping::idx_to_component(pending_coh.to));
+    }
     for (auto& mshr : MSHR) {
       LOG("MSHR:", mshr.first.address.slice_upper(OFFSET_BITS), mshr.first.address, cache_block_state_names.at(champsim::to_underlying(mshr.second.state_)),
           mshr.first.replacement_idx, mshr.first.reqs.size(), mshr.first.pending_resps.size(), mshr.first.reqs.front().to_return.size(),

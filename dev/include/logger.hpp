@@ -86,6 +86,7 @@ template <typename... Args>
 void LocalLogger::output2cerr(const std::thread::id& thread_id, [[maybe_unused]] const char* filename, [[maybe_unused]] const int& line,
                               [[maybe_unused]] const char* function_name, Args&&... args)
 {
+  static std::chrono::time_point<std::chrono::steady_clock> current_time = std::chrono::steady_clock::now();
   std::stringstream id_stream;
   id_stream << thread_id;
   int64_t id;
@@ -96,7 +97,10 @@ void LocalLogger::output2cerr(const std::thread::id& thread_id, [[maybe_unused]]
   stream.read(buffer, stream.str().size());
   {
     std::lock_guard<std::mutex> lock(mtx);
-    std::cerr << id << ":::" << buffer;
+    auto prev_time = current_time;
+    current_time = std::chrono::steady_clock::now();
+    auto time = std::chrono::duration_cast<std::chrono::microseconds>(current_time - prev_time).count();
+    std::cerr << "[" << time << "us] " << buffer;
     std::cerr.flush();
   }
 }

@@ -46,7 +46,7 @@
 #include "tracereader.h"
 #include "vmem.h"
 
-constexpr int DEADLOCK_CYCLE{20000};
+constexpr int DEADLOCK_CYCLE{200000};
 
 const auto start_time = std::chrono::steady_clock::now();
 
@@ -54,7 +54,7 @@ std::chrono::seconds elapsed_time() { return std::chrono::duration_cast<std::chr
 
 namespace champsim
 {
-long do_cycle(environment& env, std::vector<tracereader>& traces, std::vector<std::size_t> trace_index, champsim::chrono::clock& global_clock)
+std::pair<long, long> do_cycle(environment& env, std::vector<tracereader>& traces, std::vector<std::size_t> trace_index, champsim::chrono::clock& global_clock)
 {
   auto operables = env.operable_view();
   std::sort(std::begin(operables), std::end(operables),
@@ -62,6 +62,11 @@ long do_cycle(environment& env, std::vector<tracereader>& traces, std::vector<st
 
   // Operate
   long progress{0};
+  long cpu_progress{0};
+
+  for (O3_CPU& cpu : env.cpu_view()) {
+    cpu_progress += cpu.operate_on(global_clock);
+  }
   for (champsim::operable& op : operables) {
     progress += op.operate_on(global_clock);
   }
@@ -74,7 +79,7 @@ long do_cycle(environment& env, std::vector<tracereader>& traces, std::vector<st
     }
   }
 
-  return progress;
+  return {progress, cpu_progress};
 }
 
 phase_stats do_phase(const phase_info& phase, environment& env, std::vector<tracereader>& traces, champsim::chrono::clock& global_clock)
@@ -100,14 +105,20 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
 
   // Perform phase
   int stalled_cycle{0};
+  long long int cpu_stalled_cycle{0};
   std::vector<bool> phase_complete(std::size(env.cpu_view()), false);
   while (!std::accumulate(std::begin(phase_complete), std::end(phase_complete), true, std::logical_and{})) {
     auto next_phase_complete = phase_complete;
     global_clock.tick(time_quantum);
 
-    auto progress = do_cycle(env, traces, trace_index, global_clock);
+    auto [progress, cpu_progress] = do_cycle(env, traces, trace_index, global_clock);
 
-    if (progress == 0) {
+    if (cpu_progress == 0) {
+      ++cpu_stalled_cycle;
+    } else {
+      cpu_stalled_cycle = 0;
+    }
+    if (progress + cpu_progress == 0) {
       ++stalled_cycle;
     } else {
       stalled_cycle = 0;
@@ -124,24 +135,33 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
           if (livelock_ipc <= *thres) {
             if (std::distance(std::begin(livelock_threshold), thres) == 0) {
               livelock_trigger = true;
-              fmt::print("{} CPU {} panic: IPC {:.5g} < {:.5g}\n", phase_name, cpu.cpu, livelock_ipc, *thres);
-            } else if (std::distance(std::begin(livelock_threshold), thres) == 1)
-              fmt::print("{} CPU {} critical: IPC {:.5g} < {:.5g}\n", phase_name, cpu.cpu, livelock_ipc, *thres);
-            else
-              fmt::print("{} CPU {} warning: IPC {:.5g} < {:.5g}\n", phase_name, cpu.cpu, livelock_ipc, *thres);
+              LOG_CERR(cpu.cpu, "CPU ", phase_name, " panic: IPC {:.5g} < {:.5g}\n", livelock_ipc, *thres);
+            } else if (std::distance(std::begin(livelock_threshold), thres) == 1) {
+              LOG_CERR(cpu.cpu, "CPU ", phase_name, " critical: IPC {:.5g} < {:.5g}\n", livelock_ipc, *thres);
+            } else {
+              LOG_CERR(cpu.cpu, "CPU ", phase_name, " warning: IPC {:.5g} < {:.5g}\n", livelock_ipc, *thres);
+            }
             LOG("Livelock detected", cpu.cpu, livelock_ipc, *thres);
             break;
           }
         }
+        LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
         livelock_instr[cpu.cpu] = cpu.sim_instr();
       }
       livelock_timer = 0;
     }
 
+    if (cpu_stalled_cycle >= DEADLOCK_CYCLE) {
+      for (O3_CPU& cpu : env.cpu_view()) {
+        LOG_CERR(cpu.cpu, "Deadlock detected", cpu.sim_instr(), cpu.sim_cycle());
+        cpu.print_deadlock();
+      }
+    }
+
     if (stalled_cycle >= DEADLOCK_CYCLE || livelock_trigger) {
       LOG("Deadlock detected", stalled_cycle, livelock_trigger);
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      abort();
+      std::abort();
     }
 
     // If any trace reaches EOF, terminate all phases

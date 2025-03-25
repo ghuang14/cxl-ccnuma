@@ -294,8 +294,8 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
   auto way = set_end;
 
   if (handle_pkt.req.type_ != request_state::Replacement) {
-    way =
-        std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+    way = std::find_if(set_begin, set_end,
+                       [matcher = matches_address(handle_pkt.req.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
   } else {
     auto vic_idx = handle_pkt.req.repl_idx;
     way = std::next(set_begin, vic_idx);
@@ -303,6 +303,10 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
                     "Error: wrong vic idx:", vic_idx, way->first.pending_replacement, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS));
   }
   const auto hit = (way != set_end);
+
+  LOG(_name(node, NAME), _recv, _req, _miss, "[v_addr]", handle_pkt.v_address, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]",
+      handle_pkt.instr_id, champsim::channel_mapping::idx_to_component(handle_pkt.from), "[req-type]", _request_name(handle_pkt.req), "[mem-id]",
+      handle_pkt.req.coh_access_id.first, hit, hit ? _cache_state(way->second) : "not-hit");
 
   if (hit && way->first.pending_replacement != 0 && handle_pkt.req.type_ != request_state::Replacement) {
     // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :3)
@@ -334,6 +338,9 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
       const auto canlock = cache_view.canlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.type_).first;
       if (!canlock) {
         // someone else is holding the lock
+        LOG("Warn: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
+            champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
+            _request_name(handle_pkt.req));
         return {STALL, {way, set_begin, set_end}};
       }
     }
@@ -928,6 +935,8 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
     fwd_pkt.to_return = {&lower_translate->returned};
 
     q_entry.translate_issued = lower_translate->add_rq(fwd_pkt, current_time);
+    LOG(_name(node, NAME), " issue_translation instr_id:", q_entry.instr_id, " paddr:", _paddress(q_entry), " vaddr:", _vaddress(q_entry, OFFSET_BITS),
+        _paddress(q_entry), " type:", _request_name(q_entry.req), q_entry.translate_issued);
     if constexpr (champsim::debug_print) {
       if (q_entry.translate_issued) {
         fmt::print("[TRANSLATE] do_issue_translation instr_id: {} paddr: {} vaddr: {} type: {}\n", q_entry.instr_id, q_entry.address, q_entry.v_address,

@@ -96,7 +96,7 @@ public:
     cache_map.at(addr).valid[cache_level][node_id] = true;
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
-
+    LOG("add_valid", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id);
     return true;
   }
   bool add_lock(uint32_t cache_id, champsim::address cache_addr, uint32_t init_cache_id_, uint64_t mem_access_id_)
@@ -111,7 +111,7 @@ public:
     }
     cache_map.at(addr).mem_access_id[cache_level][node_id] = mem_access_id_;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = init_cache_id_;
-
+    LOG("add_lock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, mem_access_id_);
     return true;
   }
   bool remove_valid(champsim::address cache_addr, uint32_t cache_id)
@@ -125,6 +125,8 @@ public:
       cache_map.insert({addr, cache_locks()});
       return false;
     }
+
+    LOG("remove_valid", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id);
     cache_map.at(addr).valid[cache_level][node_id] = false;
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
@@ -155,6 +157,13 @@ public:
       return false;
     }
 
+    std::string valid_str;
+    for (auto valid : valid_copies) {
+      valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+    }
+    LOG("tryunlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", valid_copies[0].first, "[node]",
+        valid_copies[0].second, mem_access_id, valid_str);
+
     for (auto cache : valid_copies) {
       cache_meta.mem_access_id[cache.first][cache.second] = 0;
       cache_meta.init_cache_id[cache.first][cache.second] = std::numeric_limits<uint32_t>::max();
@@ -177,6 +186,12 @@ public:
       cache_meta.mem_access_id[cache.first][cache.second] = mem_access_id_;
       cache_meta.init_cache_id[cache.first][cache.second] = init_cache_id;
     }
+    std::string valid_str;
+    for (auto valid : valid_copies) {
+      valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+    }
+    LOG("trylock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", valid_copies[0].first, "[node]",
+        valid_copies[0].second, mem_access_id_, valid_str);
     return true;
   }
 
@@ -191,6 +206,8 @@ public:
     if (cache_map.find(addr) == cache_map.end()) {
       cache_map.insert({addr, cache_locks()});
     }
+    LOG("ownlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, mem_access_id,
+        cache_map.at(addr).mem_access_id[cache_level][node_id]);
     return cache_map.at(addr).mem_access_id[cache_level][node_id] == mem_access_id;
   }
 
@@ -219,6 +236,7 @@ public:
     const auto other_req = !(write_req || read_req || repl_req || back_req);
 
     if (other_req) {
+      LOG("Error: unexpected request type", request_state_names.at(req_type));
       return {false, {}};
     }
 
@@ -231,6 +249,11 @@ public:
         return {false, {}};
       }
       valid_copies.emplace_back(cache_level, node_id);
+      std::string valid_str;
+      for (auto valid : valid_copies) {
+        valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+      }
+      LOG("back_req", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, valid_str);
       return {true, valid_copies};
     }
 
@@ -322,6 +345,11 @@ public:
       assert(false);
     }
 
+    std::string valid_str;
+    for (auto valid : valid_copies) {
+      valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+    }
+    LOG("canlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, valid_str);
     return {true, valid_copies};
   }
 
