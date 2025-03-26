@@ -241,23 +241,23 @@ public:
     }
 
     auto& cache_meta = cache_map.at(addr);
-    if (back_req) {
-      // exception: make sure that this cache is not locked by any other mem_access_id
-      // Todo(gh14): maybe need a more conservative way to handle this
-      assert(cache_meta.valid[cache_level][node_id]);
-      if (cache_meta.mem_access_id[cache_level][node_id] != 0) {
-        return {false, {}};
-      }
-      valid_copies.emplace_back(cache_level, node_id);
-      std::string valid_str;
-      for (auto valid : valid_copies) {
-        valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
-      }
-      LOG("back_req", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, valid_str);
-      return {true, valid_copies};
-    }
+    // if (back_req) {
+    //   // exception: make sure that this cache is not locked by any other mem_access_id
+    //   // Todo(gh14): maybe need a more conservative way to handle this
+    //   assert(cache_meta.valid[cache_level][node_id]);
+    //   if (cache_meta.mem_access_id[cache_level][node_id] != 0) {
+    //     return {false, {}};
+    //   }
+    //   valid_copies.emplace_back(cache_level, node_id);
+    //   std::string valid_str;
+    //   for (auto valid : valid_copies) {
+    //     valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+    //   }
+    //   LOG("back_req", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, valid_str);
+    //   return {true, valid_copies};
+    // }
 
-    if (write_req) {
+    {
       // global lock
       // need to lock all valid cache copies
       auto can_lock = true;
@@ -288,62 +288,67 @@ public:
           return {false, {}};
         }
       }
-    } else if (read_req || repl_req) {
-      // upper level lock
-      // need to lock all valid upper level cache copies
-      // repl: lock all valid cache copies from next lower level
-      auto can_lock = true;
-      if (repl_req) {
-        if (cache_level == 2) {
-          cache_level = 1;
-          node_id = node_id / per_node_cpu_count_;
-        } else if (cache_level == 1) {
-          cache_level = 0;
-          node_id = 0;
-        }
-      }
-      std::deque<std::pair<uint32_t, uint32_t>> candidates;
-      candidates.emplace_back(cache_level, node_id);
-      while (cache_level < 3) {
-        // lock higher level cache
-        for (auto candidate : candidates) {
-          can_lock &= cache_meta.mem_access_id[candidate.first][candidate.second] == 0 || !cache_meta.valid[candidate.first][candidate.second];
-          if (cache_meta.valid[candidate.first][candidate.second]) {
-            valid_copies.emplace_back(candidate.first, candidate.second);
-          }
-          if (!can_lock) {
-            break;
-          }
-        }
-
-        if (cache_level == 2) {
-          break;
-        }
-        // recycle candidates and push new candidates
-        while (true) {
-          if (candidates.empty()) {
-            break;
-          }
-          auto candidate = candidates.front();
-          if (candidate.first != cache_level) {
-            break;
-          }
-          candidates.pop_front();
-          auto start = (candidate.second) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_);
-          auto end = (candidate.second + 1) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_) - 1;
-          for (auto i = start; i <= end; i++) {
-            candidates.emplace_back(candidate.first + 1, i);
-          }
-        }
-        cache_level++;
-      }
-
-      if (!can_lock) {
-        return {false, {}};
-      }
-    } else {
-      assert(false);
     }
+
+    // else if (read_req || repl_req)
+    // {
+    //   // upper level lock
+    //   // need to lock all valid upper level cache copies
+    //   // repl: lock all valid cache copies from next lower level
+    //   auto can_lock = true;
+    //   if (repl_req) {
+    //     if (cache_level == 2) {
+    //       cache_level = 1;
+    //       node_id = node_id / per_node_cpu_count_;
+    //     } else if (cache_level == 1) {
+    //       cache_level = 0;
+    //       node_id = 0;
+    //     }
+    //   }
+    //   std::deque<std::pair<uint32_t, uint32_t>> candidates;
+    //   candidates.emplace_back(cache_level, node_id);
+    //   while (cache_level < 3) {
+    //     // lock higher level cache
+    //     for (auto candidate : candidates) {
+    //       can_lock &= cache_meta.mem_access_id[candidate.first][candidate.second] == 0 || !cache_meta.valid[candidate.first][candidate.second];
+    //       if (cache_meta.valid[candidate.first][candidate.second]) {
+    //         valid_copies.emplace_back(candidate.first, candidate.second);
+    //       }
+    //       if (!can_lock) {
+    //         break;
+    //       }
+    //     }
+
+    //     if (cache_level == 2) {
+    //       break;
+    //     }
+    //     // recycle candidates and push new candidates
+    //     while (true) {
+    //       if (candidates.empty()) {
+    //         break;
+    //       }
+    //       auto candidate = candidates.front();
+    //       if (candidate.first != cache_level) {
+    //         break;
+    //       }
+    //       candidates.pop_front();
+    //       auto start = (candidate.second) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_);
+    //       auto end = (candidate.second + 1) * (cache_level == 0 ? per_cluster_node_count_ : per_node_cpu_count_) - 1;
+    //       for (auto i = start; i <= end; i++) {
+    //         candidates.emplace_back(candidate.first + 1, i);
+    //       }
+    //     }
+    //     cache_level++;
+    //   }
+
+    //   if (!can_lock) {
+    //     return {false, {}};
+    //   }
+    // }
+    // else
+    // {
+    //   assert(false);
+    // }
 
     std::string valid_str;
     for (auto valid : valid_copies) {

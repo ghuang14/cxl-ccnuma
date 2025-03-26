@@ -553,16 +553,16 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
       way->first.prefetch = false;
     }
 
-    // lock: update valid status if turn into invalid
-    if (way != set_end && way->second.state_ == STATE::I) {
-      auto& cache_view = get_cache_view();
-      cache_view.remove_valid(way->first.address, handle_pkt.to);
-    }
-
     {
       // try_unlock if current req if finished
       auto& cache_view = get_cache_view();
       cache_view.tryunlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_);
+    }
+
+    // lock: update valid status if turn into invalid
+    if (way != set_end && way->second.state_ == STATE::I) {
+      auto& cache_view = get_cache_view();
+      cache_view.remove_valid(way->first.address, handle_pkt.to);
     }
   }
 
