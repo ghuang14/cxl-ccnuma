@@ -53,6 +53,8 @@ public:
 #define _response_name(type) (response_state_names.at(champsim::to_underlying((type).type_)))
 
 // clang-format off
+#define FORMAT_LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output_to_string(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__)
+
 #define LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
 #define LOG_CERR(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);

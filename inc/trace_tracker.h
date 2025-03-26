@@ -1,0 +1,157 @@
+#ifndef TRACE_TRACKER_H
+#define TRACE_TRACKER_H
+
+#include <bitset>
+#include <cassert>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+#include <sys/types.h>
+
+#include "champsim.h"
+#include "channel.h"
+#include "channel_mapping.h"
+#include "chrono.h"
+#include "macro.hpp"
+
+#ifdef CHAMPSIM_MODULE
+#define SET_ASIDE_CHAMPSIM_MODULE
+#undef CHAMPSIM_MODULE
+#endif
+#include <array>
+#include <atomic>
+#include <cstddef> // for size_t
+#include <cstdint> // for uint64_t, uint32_t, uint8_t
+#include <deque>
+#include <functional>
+#include <iterator> // for size
+#include <limits>   // for numeric_limits
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#include "address.h"
+#include "logger.hpp"
+
+namespace champsim
+{
+
+class tracker
+{
+  static constexpr uint64_t deadlock_cycle = 100000;
+
+public:
+  class mem_access_trace;
+  class instr_trace
+  {
+  public:
+    uint64_t instr_id{0};
+    std::unordered_map<uint64_t, mem_access_trace*> mem_access_traces;
+
+    champsim::chrono::clock::time_point begin_time{};
+    std::vector<std::pair<champsim::chrono::clock::time_point, std::string>> trace_log;
+
+    instr_trace(instr_trace&& other)
+        : instr_id(other.instr_id), mem_access_traces(other.mem_access_traces), begin_time(other.begin_time), trace_log(other.trace_log)
+    {
+      other.mem_access_traces.clear();
+    }
+    instr_trace& operator=(const instr_trace&) = delete;
+    instr_trace& operator=(instr_trace&&) = delete;
+    explicit instr_trace(uint64_t instr_id_, champsim::chrono::clock::time_point current_time) : instr_id(instr_id_), begin_time(current_time) {}
+    ~instr_trace()
+    {
+      for (auto mem_access : mem_access_traces) {
+        delete mem_access.second;
+      }
+      mem_access_traces.clear();
+    }
+  };
+  class mem_access_trace
+  {
+  public:
+    uint64_t mem_access_id{0};
+    uint64_t instr_id{0};
+    instr_trace* pr_instr_trace{nullptr};
+
+    champsim::chrono::clock::time_point begin_time{};
+    std::vector<std::pair<champsim::chrono::clock::time_point, std::string>> trace_log;
+    explicit mem_access_trace(uint64_t mem_access_id_, instr_trace* pr_instr_trace_, champsim::chrono::clock::time_point current_time)
+        : mem_access_id(mem_access_id_), instr_id(pr_instr_trace_->instr_id), pr_instr_trace(pr_instr_trace_), begin_time(current_time)
+    {
+    }
+  };
+
+private:
+  std::unordered_map<uint64_t, instr_trace> active_traces;
+
+public:
+  void insert_tracer_info(const champsim::chrono::clock::time_point& current_time, uint64_t instr_id, const std::string& trace,
+                          uint64_t coh_id = std::numeric_limits<uint64_t>::max())
+  {
+    if (active_traces.find(instr_id) == active_traces.end()) {
+      active_traces.insert({instr_id, instr_trace(instr_id, current_time)});
+    }
+    auto& instr_trace = active_traces.at(instr_id);
+    if (coh_id == std::numeric_limits<uint64_t>::max()) {
+      instr_trace.trace_log.emplace_back(current_time, trace);
+    } else {
+      if (instr_trace.mem_access_traces.find(coh_id) == instr_trace.mem_access_traces.end()) {
+        auto* mem_access = new mem_access_trace(coh_id, &instr_trace, current_time);
+        instr_trace.mem_access_traces.insert({coh_id, mem_access});
+      }
+      instr_trace.mem_access_traces.at(coh_id)->trace_log.emplace_back(current_time, trace);
+    }
+  }
+
+  bool remove(const champsim::chrono::clock::time_point& current_time, uint64_t instr_id)
+  {
+    auto ret = active_traces.find(instr_id) != active_traces.end();
+    if (ret) {
+      active_traces.erase(instr_id);
+    }
+    return ret;
+  }
+
+  void deadlock_check(const champsim::chrono::clock::time_point& current_time)
+  {
+    LOG_CERR("Deadlock Check for active instructions count:", active_traces.size());
+    for (const auto& instr : active_traces) {
+      auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
+      if (duration_cycle >= deadlock_cycle) {
+        LOG_CERR("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle);
+        for (const auto& trace : instr.second.trace_log) {
+          LOG_CERR(trace.second);
+        }
+        for (const auto& mem_access : instr.second.mem_access_traces) {
+          auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - mem_access.second->begin_time).count() * 4;
+          LOG_CERR("instr_id:", instr.first, "mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
+          for (const auto& trace : mem_access.second->trace_log) {
+            LOG_CERR(trace.second);
+          }
+        }
+        LOG_CERR("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle, "finished.");
+      }
+    }
+    LOG_CERR("Deadlock Check for active instructions count:", active_traces.size(), "finished.");
+  }
+
+  static tracker& get_instance()
+  {
+    static tracker instance;
+    return instance;
+  }
+  tracker(const tracker&) = delete;
+  tracker& operator=(const tracker&) = delete;
+  tracker(tracker&&) = delete;
+  tracker& operator=(tracker&&) = delete;
+
+private:
+  tracker() = default;
+  ~tracker() = default;
+};
+
+} // namespace champsim
+#endif

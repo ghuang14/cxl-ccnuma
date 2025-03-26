@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <numeric>
+#include <string>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 #include <fmt/ranges.h>
@@ -31,6 +32,7 @@
 #include "deadlock.h"
 #include "instruction.h"
 #include "macro.hpp"
+#include "trace_tracker.h"
 #include "util/span.h"
 
 std::chrono::seconds elapsed_time();
@@ -286,7 +288,14 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
                std::size(fetch_packet.instr_depend_on_me), begin->ready_time.time_since_epoch() / clock_period);
   }
 
-  return L1I_bus.issue_read(fetch_packet, current_time);
+  auto ret = L1I_bus.issue_read(fetch_packet, current_time);
+  if (ret.first) {
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, fetch_packet.instr_id,
+        FORMAT_LOG("cpu:", cpu, "fetch_instruction: address:", fetch_packet.address, " v_address:", fetch_packet.v_address, "mem_access_id:", ret.second),
+        ret.second);
+  }
+  return ret.first;
 }
 
 long O3_CPU::promote_to_decode()
@@ -624,7 +633,14 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   }
 
   // LOG(name(), cpu, "LSQ", "complete_store", data_packet.instr_id, data_packet.v_address);
-  return L1D_bus.issue_write(data_packet, current_time);
+  auto ret = L1D_bus.issue_write(data_packet, current_time);
+  if (ret.first) {
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, data_packet.instr_id,
+        FORMAT_LOG("cpu:", cpu, "send_write_complete_store: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
+        ret.second);
+  }
+  return ret.first;
 }
 
 bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
@@ -643,7 +659,14 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
 
   // LOG(name(), cpu, "LSQ", "execute_load", data_packet.instr_id, data_packet.v_address);
   // time_stats.insert({lq_entry.instr_id, current_time.time_since_epoch() / clock_period});
-  return L1D_bus.issue_read(data_packet, current_time);
+  auto ret = L1D_bus.issue_read(data_packet, current_time);
+  if (ret.first) {
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, data_packet.instr_id,
+        FORMAT_LOG("cpu:", cpu, "send_read_execute_load: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
+        ret.second);
+  }
+  return ret.first;
 }
 
 void O3_CPU::do_complete_execution(ooo_model_instr& instr)
@@ -654,6 +677,7 @@ void O3_CPU::do_complete_execution(ooo_model_instr& instr)
   }
 
   instr.completed = true;
+  champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id, FORMAT_LOG("cpu:", cpu, "complete_execution: instr_id:", instr.instr_id));
 
   if (instr.branch_mispredicted) {
     fetch_resume_time = current_time + BRANCH_MISPREDICT_PENALTY;
@@ -691,6 +715,8 @@ long O3_CPU::handle_memory_return()
         if constexpr (champsim::debug_print) {
           fmt::print("[IFETCH] {} instr_id: {} fetch completed\n", __func__, fetched->instr_id);
         }
+        champsim::tracker::get_instance().insert_tracer_info(
+            current_time, fetched->instr_id, FORMAT_LOG("cpu:", cpu, "fetch_completed: address:", l1i_entry.address, " v_address:", l1i_entry.v_address));
       }
 
       l1i_entry.instr_depend_on_me.erase(std::begin(l1i_entry.instr_depend_on_me));
@@ -714,6 +740,9 @@ long O3_CPU::handle_memory_return()
         // time_stats.at(lq_entry->instr_id) = duration_;
         // LOG(name(), cpu, "L1D", "handle_lq_entry [ins_id_fin]", lq_entry->instr_id, lq_entry->virtual_address, l1d_it->address,
         //     current_time.time_since_epoch().count(), duration_, "ns.");
+        champsim::tracker::get_instance().insert_tracer_info(
+            current_time, lq_entry->instr_id,
+            FORMAT_LOG("cpu:", cpu, "instr_l1d_load_finish: address:", l1d_it->address, " v_address:", l1d_it->v_address, lq_entry->virtual_address));
         lq_entry->finish(std::begin(ROB), std::end(ROB));
         lq_entry.reset();
         ++progress;
@@ -736,6 +765,7 @@ long O3_CPU::retire_rob()
       fmt::print("[ROB] retire_rob instr_id: {} is retired cycle: {}\n", x.instr_id, cycle);
     });
   }
+  std::for_each(retire_begin, retire_end, [this](const ooo_model_instr& x) { champsim::tracker::get_instance().remove(current_time, x.instr_id); });
 
   // commit register writes to backend RAT
   // and recycle the old physical registers
@@ -849,7 +879,7 @@ void LSQ_ENTRY::finish(ooo_model_instr& rob_entry) const
   }
 }
 
-bool CacheBus::issue_read(request_type data_packet, champsim::chrono::clock::time_point current_time)
+std::pair<bool, uint64_t> CacheBus::issue_read(request_type data_packet, champsim::chrono::clock::time_point current_time)
 {
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
@@ -861,10 +891,10 @@ bool CacheBus::issue_read(request_type data_packet, champsim::chrono::clock::tim
 
   bool ret = lower_level->add_rq(data_packet, current_time);
 
-  return ret;
+  return {ret, data_packet.coh_access_id.first};
 }
 
-bool CacheBus::issue_write(request_type data_packet, champsim::chrono::clock::time_point current_time)
+std::pair<bool, uint64_t> CacheBus::issue_write(request_type data_packet, champsim::chrono::clock::time_point current_time)
 {
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
@@ -876,5 +906,5 @@ bool CacheBus::issue_write(request_type data_packet, champsim::chrono::clock::ti
 
   bool ret = lower_level->add_wq(data_packet, current_time);
 
-  return ret;
+  return {ret, data_packet.coh_access_id.first};
 }

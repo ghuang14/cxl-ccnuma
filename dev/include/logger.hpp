@@ -49,10 +49,21 @@ public:
   LocalLogger() : _stream_(path_ + "Log.log", std::ios::out | std::ios::app) {}
   LocalLogger(std::string& logfile) : _stream_(logfile.c_str()) {}
   template <typename... Args>
+  std::string output_to_string(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
+  template <typename... Args>
   void output(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
   template <typename... Args>
   void output2cerr(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
 };
+
+template <typename... Args>
+std::string LocalLogger::output_to_string(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args)
+{
+  std::stringstream stream;
+  LOG_PRINT_HEADER(stream, line, filename, function_name);
+  LOG_INFO(stream, std::forward<Args>(args)...);
+  return stream.str();
+}
 
 template <typename... Args>
 void LocalLogger::output(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args)

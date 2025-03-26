@@ -59,8 +59,8 @@ class CacheBus
 
 public:
   CacheBus(uint32_t cpu_idx, champsim::channel* ll) : lower_level(ll), cpu(cpu_idx) {}
-  bool issue_read(request_type packet, champsim::chrono::clock::time_point current_time);
-  bool issue_write(request_type packet, champsim::chrono::clock::time_point current_time);
+  std::pair<bool, uint64_t> issue_read(request_type packet, champsim::chrono::clock::time_point current_time);
+  std::pair<bool, uint64_t> issue_write(request_type packet, champsim::chrono::clock::time_point current_time);
 };
 
 struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {

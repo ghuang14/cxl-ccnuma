@@ -17,6 +17,7 @@
 #include "ptw.h"
 
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
@@ -28,7 +29,9 @@
 #include "instruction.h"
 #include "logger.hpp"
 #include "ptw_builder.h" // for ptw_builder
-#include "util/bits.h"   // for bitmask, lg2, splice_bits
+#include "trace_tracker.h"
+#include "util/bit_enum.h"
+#include "util/bits.h" // for bitmask, lg2, splice_bits
 #include "util/span.h"
 #include "vmem.h"
 
@@ -81,7 +84,7 @@ auto PageTableWalker::handle_read(const request_type& handle_pkt, channel_type*)
                walk_offset.to<int>(), walk_init.level, current_time.time_since_epoch() / clock_period);
   }
 
-  return step_translation(fwd_mshr);
+  return step_translation(fwd_mshr, handle_pkt.instr_id);
 }
 
 auto PageTableWalker::handle_fill(const mshr_type& fill_mshr) -> std::optional<mshr_type>
@@ -104,7 +107,7 @@ auto PageTableWalker::handle_fill(const mshr_type& fill_mshr) -> std::optional<m
   return step_translation(fwd_mshr);
 }
 
-auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional<mshr_type>
+auto PageTableWalker::step_translation(const mshr_type& source, uint64_t instr_id) -> std::optional<mshr_type>
 {
   request_type packet;
   packet.address = source.address;
@@ -114,6 +117,7 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.asid[0] = source.asid[0];
   packet.asid[1] = source.asid[1];
   packet.is_translated = true;
+  packet.instr_id = instr_id == std::numeric_limits<uint64_t>::max() ? 0 : instr_id;
   packet.type_ = request_type::TRANSLATION;
   packet.coh_access_id.first = CACHE::get_unique_id();
   packet.coh_access_id.second = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
@@ -124,6 +128,14 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
 
   bool success = lower_level->add_rq(packet, current_time);
   if (success) {
+    if (packet.instr_id != 0) {
+      champsim::tracker::get_instance().insert_tracer_info(current_time, packet.instr_id,
+                                                           FORMAT_LOG(NAME, _send, _req, "address:{", packet.v_address,
+                                                                      _vaddress(packet, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(packet), "}",
+                                                                      "[from]", champsim::channel_mapping::idx_to_component(packet.from),
+                                                                      champsim::channel_mapping::idx_to_component(packet.to), _request_name(packet)),
+                                                           packet.coh_access_id.first);
+    }
     return source;
   }
 
@@ -246,7 +258,8 @@ void PageTableWalker::begin_phase()
 // LCOV_EXCL_START Exclude the following function from LCOV
 void PageTableWalker::print_deadlock()
 {
-  champsim::range_print_deadlock(MSHR, NAME + "_MSHR", "address: {} v_address: {} translation_level: {}",
-                                 [](const auto& entry) { return std::tuple{entry.address, entry.v_address, entry.translation_level}; });
+  champsim::range_print_deadlock(MSHR, NAME + "_MSHR", "address: {} v_address: {} translation_level: {}", [](const auto& entry) {
+    return std::tuple{entry.address, entry.v_address, entry.translation_level};
+  });
 }
 // LCOV_EXCL_STOP

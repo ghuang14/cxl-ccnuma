@@ -18,6 +18,7 @@
 #define PTW_H
 
 #include <array>
+#include <cstdint>
 #include <deque>
 #include <limits>   // for numeric_limits
 #include <optional> // for optional
@@ -76,7 +77,7 @@ class PageTableWalker : public champsim::operable
 
   std::optional<mshr_type> handle_read(const request_type& pkt, channel_type* ul);
   std::optional<mshr_type> handle_fill(const mshr_type& fill_mshr);
-  std::optional<mshr_type> step_translation(const mshr_type& source);
+  std::optional<mshr_type> step_translation(const mshr_type& source, uint64_t instr_id = std::numeric_limits<uint64_t>::max());
 
   void finish_packet(const response_type& packet);
 
