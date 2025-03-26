@@ -301,15 +301,16 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
       handle_pkt.instr_id, champsim::channel_mapping::idx_to_component(handle_pkt.from), "[req-type]", _request_name(handle_pkt.req), "[mem-id]",
       handle_pkt.req.coh_access_id.first, hit, hit ? _cache_state(way->second) : "not-hit");
 
-  if (hit && way->first.pending_replacement != 0 && handle_pkt.req.type_ != request_state::Replacement) {
-    // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :3)
-    CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
-    return {STALL, {way, set_begin, set_end}};
-  }
+  // if (hit && way->first.pending_replacement != 0 && handle_pkt.req.type_ != request_state::Replacement) {
+  //   // since there is no MSHR to this cache line, the replacement can only be in state:1 (or :3)
+  //   CHAMPSIM_ASSERT(way->first.pending_replacement == 1, "Error: on-going replacement in wrong stage:", way->first.pending_replacement);
+  //   return {STALL, {way, set_begin, set_end}};
+  // }
 
   if (hit) {
-    CHAMPSIM_ASSERT(way->second.state_ != STATE::I, "Error: unexpected state w/ replacement request:", _cache_state(way->second), _paddress(handle_pkt),
-                    _vaddress(handle_pkt, OFFSET_BITS), _request_name(handle_pkt.req));
+    CHAMPSIM_ASSERT(handle_pkt.req.type_ != request_type::Replacement || way->second.state_ != STATE::I,
+                    "Error: unexpected state w/ replacement request:", _cache_state(way->second), _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
+                    _request_name(handle_pkt.req), way->first.pending_replacement);
   }
 
   enum _level { L1 = 1, L2 = 2, L3 = 3, L4 = 4 };

@@ -262,10 +262,14 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<3>(const CACHE::tag_lookup_type
       to_allocate.first.pending_reqs.push_back(fwd_pkt);
       break;
     }
+    case request_state::Replacement: {
+      assert(way != set_end && way->first.pending_replacement == 1);
+      to_allocate.first.finalized = true;
+      break;
+    }
     case request_state::INV:
     case request_state::Fwd_GETS:
     case request_state::Fwd_GETX:
-    case request_state::Replacement:
     case request_state::PUTX:
     default:
       LOG("Warn: unexpected request type:", request_state_names.at(champsim::to_underlying(handle_pkt.req.type_)));
@@ -949,6 +953,18 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
                     handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
     assert(way != set_end);
     way->first.pending_replacement = 2;
+    if (way->second.state_ == STATE::I) {
+      way->first.pending_replacement = 3;
+      assert(to_allocate.first.pending_reqs.empty() && to_allocate.first.pending_resps.empty() && to_allocate.first.finalized);
+      {
+        // try_unlock if current req if finished
+        auto& cache_view = get_cache_view();
+        const auto unlock = cache_view.tryunlock(champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"), way->first.address,
+                                                 to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_);
+        assert(unlock);
+      }
+      return true;
+    }
   }
 
   bool success = true;

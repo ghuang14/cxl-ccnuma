@@ -129,6 +129,11 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
   switch (state.state_) {
   case STATE::I: {
     switch (handle_pkt.req.type_) {
+    case request_state::Replacement: {
+      assert(way != set_end && way->first.pending_replacement == 1);
+      to_allocate.first.finalized = true;
+      break;
+    }
     case request_state::TRANSLATION:
     case request_state::LOAD: {
       fwd_pkt.type_ = request_state::GETS;
@@ -594,6 +599,18 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
                     handle_pkt.address, cache_block_state_names.at(champsim::to_underlying(way->second.state_)));
     assert(way != set_end);
     way->first.pending_replacement = 2;
+    if (way->second.state_ == STATE::I) {
+      way->first.pending_replacement = 3;
+      assert(to_allocate.first.pending_reqs.empty() && to_allocate.first.pending_resps.empty() && to_allocate.first.finalized);
+      {
+        // try_unlock if current req if finished
+        auto& cache_view = get_cache_view();
+        const auto unlock = cache_view.tryunlock(champsim::channel_mapping::component_to_idx(node, "LLC"), way->first.address,
+                                                 to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_);
+        assert(unlock);
+      }
+      return true;
+    }
   }
 
   bool success = true;
