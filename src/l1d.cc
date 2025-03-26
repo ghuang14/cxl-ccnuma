@@ -577,6 +577,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
       replacement_packet.type_ = request_state::Replacement;
       replacement_packet.pf_metadata = vic_way->first.pf_metadata;
       replacement_packet.response_requested = false;
+      replacement_packet.is_translated = true;
       LOG(_name(node, NAME), _send, _req, "[v_addr]", _vaddress(replacement_packet, OFFSET_BITS), _paddress(replacement_packet),
           champsim::channel_mapping::idx_to_component(replacement_packet.from), _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]",
           vic_way_idx, "[cur-req]", _request_name(to_allocate.first.reqs.front()));
@@ -670,7 +671,7 @@ long CACHE::cache_operate<1>()
   const champsim::bandwidth::maximum_type bandwidth_from_tag_checks{champsim::to_underlying(MAX_TAG) * (long)(HIT_LATENCY / clock_period)
                                                                     - (long)std::size(inflight_tag_check)};
   champsim::bandwidth initiate_tag_bw{std::clamp(bandwidth_from_tag_checks, champsim::bandwidth::maximum_type{0}, MAX_TAG)};
-  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE)), this](const auto& entry) {
+  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE / 8)), this](const auto& entry) {
     return entry.arrival_event <= current_time && (avail || entry.is_translated);
   };
   auto stash_bandwidth_consumed =
