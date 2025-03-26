@@ -148,15 +148,12 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
         LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
         livelock_instr[cpu.cpu] = cpu.sim_instr();
       }
-      livelock_timer = 0;
-    }
 
-    static int cpu_view_size = 0;
-    if (env.cpu_view().front().get().sim_instr() / 500000 != cpu_view_size) {
-      cpu_view_size = env.cpu_view().front().get().sim_instr() / 500000;
-      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr());
+      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle());
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), " done");
+      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle(),
+               " done");
+      livelock_timer = 0;
     }
 
     if (cpu_stalled_cycle >= DEADLOCK_CYCLE) {

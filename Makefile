@@ -18,7 +18,7 @@ override REPLACEMENT_ROOT += $(addsuffix /replacement,$(MODULE_ROOT))
 # vcpkg integration
 TRIPLET_DIR = $(patsubst %/,%,$(firstword $(filter-out $(ROOT_DIR)/vcpkg_installed/vcpkg/, $(wildcard $(ROOT_DIR)/vcpkg_installed/*/))))
 override CPPFLAGS += -I$(OBJ_ROOT) -I$(LOGGER_ROOT) -DCHAMPSIM_DEBUG # -DNDEBUG # -fsanitize=address -fno-omit-frame-pointer # -DCHAMPSIM_TRACE_TRANSLATION
-override LDFLAGS  += -L$(TRIPLET_DIR)/lib -L$(TRIPLET_DIR)/lib/manual-link # -O3 # -fsanitize=address
+override LDFLAGS  += -L$(TRIPLET_DIR)/lib -L$(TRIPLET_DIR)/lib/manual-link -O3 # -fsanitize=address
 override LDLIBS   += -llzma -lz -lbz2 -lfmt
 
 .PHONY: all clean configclean test pytest maketest
