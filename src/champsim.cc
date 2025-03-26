@@ -151,6 +151,14 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
       livelock_timer = 0;
     }
 
+    static int cpu_view_size = 0;
+    if (env.cpu_view().front().get().sim_instr() / 500000 != cpu_view_size) {
+      cpu_view_size = env.cpu_view().front().get().sim_instr() / 500000;
+      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr());
+      std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
+      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), " done");
+    }
+
     if (cpu_stalled_cycle >= DEADLOCK_CYCLE) {
       for (O3_CPU& cpu : env.cpu_view()) {
         LOG_CERR(cpu.cpu, "Deadlock detected", cpu.sim_instr(), cpu.sim_cycle());
@@ -499,12 +507,11 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   // init channel link latency
   // per node LLC <--> per node RC
   {
-    // for (auto& llc : llcs) {
-    //   llc.first.get().lower_level->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
-    //   llc.first.get().lower_level_in_req->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
-    // }
-  }
-  // per node RC <--> cluster DIR
+      // for (auto& llc : llcs) {
+      //   llc.first.get().lower_level->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+      //   llc.first.get().lower_level_in_req->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+      // }
+  } // per node RC <--> cluster DIR
   {
     // for (auto& per_node_rc : per_node_rcs) {
     //   per_node_rc.first.get().get_cluster_dir_lower_level()->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::RC_DIR);
