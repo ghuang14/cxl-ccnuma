@@ -280,18 +280,7 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
       }
     }
 
-    if (handle_pkt.req.type_ == request_type::Replacement) {
-      auto to_allocate = mshr_and_forward_packet<4>(handle_pkt, champsim::cache_block_state{STATE::P});
-      LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]", handle_pkt.instr_id,
-          champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(mshr->second), "[merge]", _request_name(to_allocate.first.reqs.front()),
-          "[current-req]", _request_name(mshr->first.reqs.front()), "[req-count]", to_allocate.first.pending_reqs.size());
-      // COLLECT STATS
-      sim_stats.mshr_merge.increment(std::pair{translate_request_state(to_allocate.first.reqs.front().type_), to_allocate.first.cpu});
-      *mshr = mshr_type::merge(*mshr, to_allocate);
-      return {MERGE, {}};
-    } else {
-      return {STALL, {}};
-    }
+    return {STALL, {}};
   }
 
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
