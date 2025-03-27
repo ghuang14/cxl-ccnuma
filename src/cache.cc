@@ -275,7 +275,7 @@ void CACHE::send_pending_resps(CACHE::mshr_entry& mshr)
 std::tuple<uint32_t, std::tuple<CACHE::set_type::iterator, CACHE::set_type::iterator, CACHE::set_type::iterator>>
 CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
 {
-  enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3 };
+  enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
   // access cache
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();
@@ -287,7 +287,7 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
       }
     }
 
-    return {STALL, {}};
+    return {MERGE, {}};
   }
 
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
@@ -327,7 +327,7 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
 
   if ((hit && redirect) || !hit) {
     if (MSHR.size() == MSHR_SIZE) {
-      return {STALL, {way, set_begin, set_end}};
+      return {MSHR_FULL, {way, set_begin, set_end}};
     }
   }
 
@@ -342,7 +342,7 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
         LOG("Warn: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
             champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
             _request_name(handle_pkt.req));
-        return {STALL, {way, set_begin, set_end}};
+        return {NOTLOCK, {way, set_begin, set_end}};
       }
     }
   }

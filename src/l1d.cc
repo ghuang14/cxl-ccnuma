@@ -810,28 +810,26 @@ long CACHE::cache_operate<1>()
 
   auto request_handler = [this](tag_lookup_type& x) {
     assert(x.is_translated && x.address != x.v_address);
-    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3 };
+    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
+    static const std::array<std::string, 6> handle_type_names{"STALL", "HIT", "MISS", "MERGE", "MSHR_FULL", "NOTLOCK"};
     auto [handle_type, handled_meta] = proceed_request(x, 1);
     auto handled = true;
     LOG(_name(node, NAME), "[HANDLE]", _recv, _req, _vaddress(x, OFFSET_BITS), _paddress(x), x.v_address, champsim::channel_mapping::idx_to_component(x.from),
         champsim::channel_mapping::idx_to_component(x.to), _request_name(x.req),
         handle_type == STALL ? "STALL" : (handle_type == HIT ? "HIT" : (handle_type == MISS ? "MISS" : "MERGE")));
     assert(x.instr_id == x.req.instr_id);
-    champsim::tracker::get_instance().insert_tracer_info(
-        current_time, x.instr_id,
-        FORMAT_LOG(_name(node, NAME), "address:{", x.v_address, _vaddress(x, OFFSET_BITS), _paddress(x), "}", "[from]",
-                   champsim::channel_mapping::idx_to_component(x.from), _request_name(x.req),
-                   "handled_state:", handle_type == STALL ? "STALL" : (handle_type == HIT ? "HIT" : (handle_type == MISS ? "MISS" : "MERGE"))),
-        x.req.coh_access_id.first);
-    if (handle_type == STALL) {
+    champsim::tracker::get_instance().insert_tracer_info(current_time, x.instr_id,
+                                                         FORMAT_LOG(_name(node, NAME), "address:{", x.v_address, _vaddress(x, OFFSET_BITS), _paddress(x), "}",
+                                                                    "[from]", champsim::channel_mapping::idx_to_component(x.from), _request_name(x.req),
+                                                                    "handled_state:", handle_type_names.at(handle_type)),
+                                                         x.req.coh_access_id.first);
+    if (handle_type == STALL || handle_type == MERGE || handle_type == MSHR_FULL || handle_type == NOTLOCK) {
       handled = false;
     } else if (handle_type == HIT) {
       handled = try_hit<1>(x, handled_meta);
       assert(handled);
     } else if (handle_type == MISS) {
       handled = handle_miss<1>(x, handled_meta);
-    } else if (handle_type == MERGE) {
-      handled = true;
     } else {
       assert(false);
     }

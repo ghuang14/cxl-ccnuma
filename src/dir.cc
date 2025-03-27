@@ -838,25 +838,23 @@ long CACHE::directory_operate()
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
   auto request_handler = [this](tag_lookup_type& x) {
-    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3 };
+    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
+    static const std::array<std::string, 6> handle_type_names{"STALL", "HIT", "MISS", "MERGE", "MSHR_FULL", "NOTLOCK"};
     auto [handle_type, handled_meta] = proceed_request(x, 4);
     assert(x.instr_id == x.req.instr_id);
-    champsim::tracker::get_instance().insert_tracer_info(
-        current_time, x.instr_id,
-        FORMAT_LOG(_name(node, NAME), "address:{", x.v_address, _vaddress(x, OFFSET_BITS), _paddress(x), "}", "[from]",
-                   champsim::channel_mapping::idx_to_component(x.from), _request_name(x.req),
-                   "handled_state:", handle_type == STALL ? "STALL" : (handle_type == HIT ? "HIT" : (handle_type == MISS ? "MISS" : "MERGE"))),
-        x.req.coh_access_id.first);
+    champsim::tracker::get_instance().insert_tracer_info(current_time, x.instr_id,
+                                                         FORMAT_LOG(_name(node, NAME), "address:{", x.v_address, _vaddress(x, OFFSET_BITS), _paddress(x), "}",
+                                                                    "[from]", champsim::channel_mapping::idx_to_component(x.from), _request_name(x.req),
+                                                                    "handled_state:", handle_type_names.at(handle_type)),
+                                                         x.req.coh_access_id.first);
     auto handled = true;
-    if (handle_type == STALL) {
+    if (handle_type == STALL || handle_type == MERGE || handle_type == MSHR_FULL || handle_type == NOTLOCK) {
       handled = false;
     } else if (handle_type == HIT) {
       handled = try_hit<4>(x, handled_meta);
       assert(handled);
     } else if (handle_type == MISS) {
       handled = handle_miss<4>(x, handled_meta);
-    } else if (handle_type == MERGE) {
-      handled = true;
     } else {
       assert(false);
     }
