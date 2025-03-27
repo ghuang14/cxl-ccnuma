@@ -48,26 +48,16 @@ public:
   {
   public:
     uint64_t instr_id{0};
-    std::unordered_map<uint64_t, mem_access_trace*> mem_access_traces;
+    std::unordered_map<uint64_t, std::shared_ptr<mem_access_trace>> mem_access_traces;
 
     champsim::chrono::clock::time_point begin_time{};
     std::vector<std::pair<champsim::chrono::clock::time_point, std::string>> trace_log;
 
-    instr_trace(instr_trace&& other)
-        : instr_id(other.instr_id), mem_access_traces(other.mem_access_traces), begin_time(other.begin_time), trace_log(other.trace_log)
-    {
-      other.mem_access_traces.clear();
-    }
-    instr_trace& operator=(const instr_trace&) = delete;
-    instr_trace& operator=(instr_trace&&) = delete;
     explicit instr_trace(uint64_t instr_id_, champsim::chrono::clock::time_point current_time) : instr_id(instr_id_), begin_time(current_time) {}
-    ~instr_trace()
-    {
-      for (auto mem_access : mem_access_traces) {
-        delete mem_access.second;
-      }
-      mem_access_traces.clear();
-    }
+    instr_trace(instr_trace&& other) = default;
+    instr_trace& operator=(const instr_trace&) = default;
+    instr_trace& operator=(instr_trace&&) = default;
+    ~instr_trace() = default;
   };
   class mem_access_trace
   {
@@ -99,7 +89,7 @@ public:
       instr_trace.trace_log.emplace_back(current_time, trace);
     } else {
       if (instr_trace.mem_access_traces.find(coh_id) == instr_trace.mem_access_traces.end()) {
-        auto* mem_access = new mem_access_trace(coh_id, &instr_trace, current_time);
+        auto mem_access = std::make_shared<mem_access_trace>(coh_id, &instr_trace, current_time);
         instr_trace.mem_access_traces.insert({coh_id, mem_access});
       }
       instr_trace.mem_access_traces.at(coh_id)->trace_log.emplace_back(current_time, trace);
