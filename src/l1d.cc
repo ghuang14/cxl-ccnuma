@@ -809,7 +809,9 @@ long CACHE::cache_operate<1>()
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
   auto request_handler = [this](tag_lookup_type& x) {
-    assert(x.is_translated && x.address != x.v_address);
+    CHAMPSIM_ASSERT(x.is_translated && x.address != x.v_address, "Error: address and v_address should be the same", x.address, x.v_address,
+                    _vaddress(x, OFFSET_BITS), x.is_translated, _request_name(x.req), champsim::channel_mapping::idx_to_component(x.from),
+                    champsim::channel_mapping::idx_to_component(x.to), x.instr_id, x.req.instr_id, x.req.coh_access_id.first, x.req.coh_access_id.second);
     enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
     static const std::array<std::string, 6> handle_type_names{"STALL", "HIT", "MISS", "MERGE", "MSHR_FULL", "NOTLOCK"};
     auto [handle_type, handled_meta] = proceed_request(x, 1);
@@ -837,13 +839,14 @@ long CACHE::cache_operate<1>()
   };
 
   champsim::bandwidth req_handle_bw{MAX_TAG};
-  auto tag_check_ready_end = std::stable_partition(std::begin(coherence_stash), std::end(coherence_stash), [is_ready](const auto& x) { return is_ready(x); });
+  auto tag_check_ready_end = std::stable_partition(std::begin(coherence_stash), std::end(coherence_stash),
+                                                   [is_ready, is_translated](const auto& x) { return is_ready(x) && is_translated(x); });
   auto req_ready_end = champsim::proceed_until_n(std::begin(coherence_stash), tag_check_ready_end, req_handle_bw, request_handler);
   req_handle_bw.consume(std::distance(std::begin(coherence_stash), req_ready_end));
   coherence_stash.erase(std::begin(coherence_stash), req_ready_end);
 
-  tag_check_ready_end =
-      std::stable_partition(std::begin(inflight_tag_check), std::end(inflight_tag_check), [is_ready, this](const auto& x) { return is_ready(x); });
+  tag_check_ready_end = std::stable_partition(std::begin(inflight_tag_check), std::end(inflight_tag_check),
+                                              [is_ready, is_translated](const auto& x) { return is_ready(x) && is_translated(x); });
   champsim::bandwidth tag_check_bw{MAX_TAG};
   req_ready_end = champsim::proceed_until_n(std::begin(inflight_tag_check), std::end(inflight_tag_check), tag_check_bw, request_handler);
   tag_check_bw.consume(std::distance(std::begin(inflight_tag_check), req_ready_end));
