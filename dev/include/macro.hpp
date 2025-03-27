@@ -55,16 +55,17 @@ public:
 // clang-format off
 #define FORMAT_LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output_to_string(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__)
 
-#define LOG(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+#define LOG(...) // SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
 #define LOG_CERR(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
 #define LOG_CERR_WOTIME(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerrwo(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
-#define CHAMPSIM_ASSERT(expr, ...) do {                        \
-    if (!(expr)) {                                             \
-      LOG("assert " #expr " failed, err msg:", ##__VA_ARGS__); \
-      assert(false);                                           \
-    }                                                          \
+#define CHAMPSIM_ASSERT(expr, ...)                                  \
+  do {                                                              \
+    if (!(expr)) {                                                  \
+      LOG_CERR("assert " #expr " failed, err msg:", ##__VA_ARGS__); \
+      assert(false);                                                \
+    }                                                               \
   } while (0)
 // clang-format on
