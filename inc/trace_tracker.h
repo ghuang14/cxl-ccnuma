@@ -117,25 +117,32 @@ public:
 
   void deadlock_check(const champsim::chrono::clock::time_point& current_time)
   {
-    LOG_CERR("Deadlock Check for active instructions count:", active_traces.size());
+    auto deadlock_count = 0;
     for (const auto& instr : active_traces) {
       auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
       if (duration_cycle >= deadlock_cycle) {
-        LOG_CERR("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle);
+        deadlock_count++;
+      }
+    }
+    LOG_CERR_WOTIME("Deadlock Check for active instructions count:", active_traces.size(), deadlock_count);
+    for (const auto& instr : active_traces) {
+      auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
+      if (duration_cycle >= deadlock_cycle) {
+        LOG_CERR_WOTIME("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle);
         for (const auto& trace : instr.second.trace_log) {
-          LOG_CERR(trace.second);
+          LOG_CERR_WOTIME(trace.second);
         }
         for (const auto& mem_access : instr.second.mem_access_traces) {
           auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - mem_access.second->begin_time).count() * 4;
-          LOG_CERR("instr_id:", instr.first, "mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
+          LOG_CERR_WOTIME("instr_id:", instr.first, "mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
           for (const auto& trace : mem_access.second->trace_log) {
-            LOG_CERR(trace.second);
+            LOG_CERR_WOTIME(trace.second);
           }
         }
-        LOG_CERR("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle, "finished.");
+        LOG_CERR_WOTIME("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle, "finished.");
       }
     }
-    LOG_CERR("Deadlock Check for active instructions count:", active_traces.size(), "finished.");
+    LOG_CERR_WOTIME("Deadlock Check for active instructions count:", active_traces.size(), deadlock_count, "finished.");
   }
 
   static tracker& get_instance()

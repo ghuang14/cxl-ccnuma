@@ -59,6 +59,8 @@ public:
 
 #define LOG_CERR(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerr(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
 
+#define LOG_CERR_WOTIME(...) SingletonV2::SingletonV2<LocalLogger::LocalLogger>::Instance().output2cerrwo(std::this_thread::get_id(), __FILE__, __LINE__, __FUNCTION__, __VA_ARGS__);
+
 #define CHAMPSIM_ASSERT(expr, ...) do {                        \
     if (!(expr)) {                                             \
       LOG("assert " #expr " failed, err msg:", ##__VA_ARGS__); \

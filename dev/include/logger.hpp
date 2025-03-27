@@ -39,6 +39,18 @@ void LOG_INFO(OUT&& stream, U arg, T... Args)
   LOG_INFO(std::forward<OUT>(stream), std::forward<T>(Args)...);
 }
 
+template <typename OUT, typename T>
+void LOG_INFO_INLINE(OUT&& stream, T arg)
+{
+  stream << arg;
+}
+template <typename OUT, typename U, typename... T>
+void LOG_INFO_INLINE(OUT&& stream, U arg, T... Args)
+{
+  stream << arg << ' ';
+  LOG_INFO_INLINE(std::forward<OUT>(stream), std::forward<T>(Args)...);
+}
+
 class LocalLogger
 {
   std::mutex mtx;
@@ -54,6 +66,8 @@ public:
   void output(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
   template <typename... Args>
   void output2cerr(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
+  template <typename... Args>
+  void output2cerrwo(const std::thread::id& thread_id, const char* filename, const int& line, const char* function_name, Args&&... args);
 };
 
 template <typename... Args>
@@ -61,7 +75,7 @@ std::string LocalLogger::output_to_string(const std::thread::id& thread_id, cons
 {
   std::stringstream stream;
   LOG_PRINT_HEADER(stream, line, filename, function_name);
-  LOG_INFO(stream, std::forward<Args>(args)...);
+  LOG_INFO_INLINE(stream, std::forward<Args>(args)...);
   return stream.str();
 }
 
@@ -112,6 +126,25 @@ void LocalLogger::output2cerr(const std::thread::id& thread_id, [[maybe_unused]]
     current_time = std::chrono::steady_clock::now();
     auto time = std::chrono::duration_cast<std::chrono::microseconds>(current_time - prev_time).count();
     std::cerr << "[" << time << "us] " << buffer;
+    std::cerr.flush();
+  }
+}
+
+template <typename... Args>
+void LocalLogger::output2cerrwo(const std::thread::id& thread_id, [[maybe_unused]] const char* filename, [[maybe_unused]] const int& line,
+                                [[maybe_unused]] const char* function_name, Args&&... args)
+{
+  std::stringstream id_stream;
+  id_stream << thread_id;
+  int64_t id;
+  id_stream >> id;
+  std::stringstream stream;
+  LOG_INFO(stream, std::forward<Args>(args)...);
+  char buffer[10001]{0};
+  stream.read(buffer, stream.str().size());
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    std::cerr << buffer;
     std::cerr.flush();
   }
 }

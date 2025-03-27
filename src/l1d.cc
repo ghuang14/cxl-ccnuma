@@ -367,6 +367,10 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
         cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
       }
     }
+
+    if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
+      champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
+    }
     return mshr.first.finalized;
   }
 
@@ -413,6 +417,10 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
       // try_unlock if current req if finished
       auto& cache_view = get_cache_view();
       cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
+    }
+
+    if (mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
+      champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
   }
   return mshr.first.finalized;
@@ -491,6 +499,10 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
           handle_pkt.req.coh_access_id.first);
       auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
       channel->add_returned(response, current_time);
+    }
+
+    if (!handle_pkt.req.response_requested && handle_pkt.req.type_ == request_state::WRITE) {
+      champsim::tracker::get_instance().remove(current_time, handle_pkt.req.instr_id);
     }
 
     way->first.dirty |= (handle_pkt.req.type_ == request_state::WRITE);
