@@ -126,14 +126,36 @@ public:
       auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
       if (duration_cycle >= deadlock_cycle) {
         LOG_CERR_WOTIME("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle);
+        std::string last_log;
+        uint32_t repeat_count = 0;
         for (const auto& trace : instr.second.trace_log) {
-          LOG_CERR_WOTIME(trace.second);
+          if (trace.second != last_log) {
+            if (repeat_count > 0) {
+              LOG_CERR_WOTIME("repeat_count:", repeat_count);
+            }
+            LOG_CERR_WOTIME(trace.second);
+            last_log = trace.second;
+            repeat_count = 0;
+          } else {
+            repeat_count++;
+          }
         }
+        repeat_count = 0;
+        last_log.clear();
         for (const auto& mem_access : instr.second.mem_access_traces) {
           auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - mem_access.second->begin_time).count() * 4;
           LOG_CERR_WOTIME("instr_id:", instr.first, "dispatch_mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
           for (const auto& trace : mem_access.second->trace_log) {
-            LOG_CERR_WOTIME(trace.second);
+            if (trace.second != last_log) {
+              if (repeat_count > 0) {
+                LOG_CERR_WOTIME("repeat_count:", repeat_count);
+              }
+              LOG_CERR_WOTIME(trace.second);
+              last_log = trace.second;
+              repeat_count = 0;
+            } else {
+              repeat_count++;
+            }
           }
         }
         LOG_CERR_WOTIME("Deadlock Detected for instr_id:", instr.first, "duration:", duration_cycle, "finished.");
