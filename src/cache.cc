@@ -610,6 +610,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
         replacement_packet.address = vic_way->first.address;
         replacement_packet.data = vic_way->first.data;
         replacement_packet.instr_id = handle_pkt.instr_id;
+        replacement_packet.instr_depend_on_me = handle_pkt.instr_depend_on_me;
         replacement_packet.ip = champsim::address{};
         replacement_packet.type_ = request_state::Replacement;
         replacement_packet.pf_metadata = vic_way->first.pf_metadata;
