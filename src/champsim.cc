@@ -139,6 +139,9 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
         LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
         const auto deadlock_req_detect = champsim::tracker::get_instance().deadlock_check(global_clock.now());
         if (deadlock_req_detect) {
+          LOG_CERR_WOTIME("Full trace...");
+          champsim::tracker::get_instance().full_print(global_clock.now());
+          LOG_CERR_WOTIME("Full deadlock check...");
           std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
           LOG_CERR_WOTIME("Deadlock detected", cpu.cpu, cpu.sim_instr());
           std::abort();
@@ -154,6 +157,7 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
 
     if (stalled_cycle >= DEADLOCK_CYCLE || livelock_trigger) {
       LOG("Deadlock detected", stalled_cycle, livelock_trigger);
+      champsim::tracker::get_instance().full_print(global_clock.now());
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
       champsim::tracker::get_instance().deadlock_check(global_clock.now());
       std::abort();

@@ -163,6 +163,13 @@ public:
     return ret;
   }
 
+  void full_print(const champsim::chrono::clock::time_point& current_time)
+  {
+    for (const auto& instr : active_traces) {
+      print_tracer(instr.second, current_time);
+    }
+  }
+
   void print_tracer(const instr_trace& tracer, const champsim::chrono::clock::time_point& current_time)
   {
     std::vector<std::tuple<long /*duration*/, uint64_t /*mem_id*/, std::string>> logs;
