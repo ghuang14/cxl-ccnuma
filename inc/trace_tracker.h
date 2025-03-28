@@ -206,7 +206,7 @@ public:
                                     + " duration: " + std::to_string(mem_duration_cycle)));
       for (const auto& trace : mem_access.second->trace_log) {
         long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first - tracer.begin_time).count() * 4;
-        uint64_t mem_id = std::numeric_limits<uint64_t>::max();
+        uint64_t mem_id = mem_access.second->mem_access_id;
         if (trace.second != last_log) {
           if (repeat_count > 0) {
             logs.emplace_back(last_duration, mem_id, "repeat_count: " + std::to_string(repeat_count));
