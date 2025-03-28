@@ -542,6 +542,32 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
     return false;
   }
 
+  const auto should_replace = (way == set_end);
+  auto vic_way = set_end;
+  if (should_replace) {
+    CHAMPSIM_ASSERT(handle_pkt.req.type_ != request_state::Replacement, "Error: replacement request should handle eviction candidate", handle_pkt.req.repl_idx);
+
+    // should find a victim cache line to fill
+    vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
+    int retry = 0;
+    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
+      vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
+                                                      handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
+      const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
+      // update replacement stat to prevent it choose this cache line again
+      impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
+                                    translate_request_state(handle_pkt.req.type_), true);
+      retry++;
+    }
+    assert(set_begin <= vic_way && vic_way <= set_end);
+    assert(vic_way != set_end);
+    if (vic_way->first.pending_replacement != 0) {
+      // all cache lines in this set are in replacement state
+      LOG("Warn: all cache lines in set are in replacement state:", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, retry);
+      return false;
+    }
+  }
+
   // can dispatch request, lock cache state if current cache state is not I and not locked
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
@@ -561,29 +587,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
   // get_cache_view().add_phys_mapping(handle_pkt.address, cpu);
   // get_cache_view().add_virt_mapping(handle_pkt.v_address, cpu);
 
-  const auto should_replace = (way == set_end);
   if (should_replace) {
-    CHAMPSIM_ASSERT(handle_pkt.req.type_ != request_state::Replacement, "Error: replacement request should handle eviction candidate", handle_pkt.req.repl_idx);
-
-    // should find a victim cache line to fill
-    auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
-    int retry = 0;
-    while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
-      vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
-                                                      handle_pkt.ip, handle_pkt.address, translate_request_state(handle_pkt.req.type_)));
-      const auto vic_way_idx = std::distance(set_begin, vic_way); // cast protected by earlier assertion
-      // update replacement stat to prevent it choose this cache line again
-      impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), vic_way_idx, module_address(handle_pkt), handle_pkt.ip, {},
-                                    translate_request_state(handle_pkt.req.type_), true);
-      retry++;
-    }
-    assert(set_begin <= vic_way && vic_way <= set_end);
-    assert(vic_way != set_end);
-    if (vic_way->first.pending_replacement != 0) {
-      // all cache lines in this set are in replacement state
-      LOG("Warn: all cache lines in set are in replacement state:", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, retry);
-      return false;
-    }
     const auto vic_way_idx = std::distance(set_begin, vic_way);
     to_allocate.first.replacement_idx = static_cast<int32_t>(vic_way_idx);
     if (vic_way->second.state_ == STATE::I) {

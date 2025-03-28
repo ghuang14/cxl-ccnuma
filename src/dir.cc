@@ -604,14 +604,11 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
     return false;
   }
 
-  LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]", handle_pkt.instr_id,
-      champsim::channel_mapping::idx_to_component(handle_pkt.from), "[cur-state]", _cache_state(cur_state), "[to]", _cache_state(to_allocate.second),
-      "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]", to_allocate.first.pending_reqs.size());
-
   const auto should_replace = (way == set_end);
+  auto vic_way = set_end;
   if (should_replace) {
     // should find a victim cache line to fill
-    auto vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
+    vic_way = std::find_if(set_begin, set_end, [](const auto& x) { return x.second.state_ == STATE::I && !x.first.pending_replacement; });
     int retry = 0;
     while ((vic_way == set_end || vic_way->first.pending_replacement != 0) && retry < static_cast<int>(NUM_WAY)) {
       vic_way = std::next(set_begin, impl_find_victim(handle_pkt.cpu, handle_pkt.instr_id, get_set_index(handle_pkt.address), &(set_begin->first),
@@ -629,6 +626,13 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
       LOG("Warn: all cache lines in set are in replacement state:", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, retry);
       return false;
     }
+  }
+
+  LOG(_name(node, NAME), _recv, _req, _miss, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]", handle_pkt.instr_id,
+      champsim::channel_mapping::idx_to_component(handle_pkt.from), "[cur-state]", _cache_state(cur_state), "[to]", _cache_state(to_allocate.second),
+      "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]", to_allocate.first.pending_reqs.size());
+
+  if (should_replace) {
     const auto vic_way_idx = std::distance(set_begin, vic_way);
     to_allocate.first.replacement_idx = static_cast<int32_t>(vic_way_idx);
     if (vic_way->second.state_ == STATE::I) {
