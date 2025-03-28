@@ -4,6 +4,7 @@
 #include <bitset>
 #include <cassert>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <sys/types.h>
@@ -76,6 +77,7 @@ public:
 
 private:
   std::unordered_map<uint64_t, instr_trace> active_traces;
+  std::set<uint64_t> instr_stash;
 
 public:
   void insert_tracer_info(const champsim::chrono::clock::time_point& current_time, const std::vector<uint64_t>& instr_deps, const std::string& trace,
@@ -90,6 +92,11 @@ public:
                           uint64_t coh_id = std::numeric_limits<uint64_t>::max())
   {
     if (active_traces.find(instr_id) == active_traces.end()) {
+      if (instr_stash.find(instr_id) != instr_stash.end()) {
+        LOG_CERR("Deadlock Detected for instr_id:", instr_id, "already in stash.", trace, coh_id);
+        deadlock_check(current_time);
+        std::abort();
+      }
       active_traces.insert({instr_id, instr_trace(instr_id, current_time)});
     }
     auto& instr_trace = active_traces.at(instr_id);
@@ -109,6 +116,7 @@ public:
     auto ret = active_traces.find(instr_id) != active_traces.end();
     if (ret) {
       active_traces.erase(instr_id);
+      instr_stash.insert(instr_id);
     }
     return ret;
   }
