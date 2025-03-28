@@ -642,9 +642,9 @@ long CACHE::default_operate()
     return entry.is_translated;
   };
 
-  for (auto* ul : upper_levels) {
-    ul->check_collision();
-  }
+  // for (auto* ul : upper_levels) {
+  //   ul->check_collision();
+  // }
 
   // Finish returns
   std::for_each(std::cbegin(lower_level->returned), std::cend(lower_level->returned), [this](const auto& pkt) { this->finish_packet(pkt); });

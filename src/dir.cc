@@ -750,10 +750,6 @@ long CACHE::directory_operate()
     return entry.is_translated;
   };
 
-  for (auto* ul : upper_levels) {
-    ul->check_collision();
-  }
-
   // handle responses from lower & upper levels
   auto return_pkt_end =
       std::find_if_not(std::begin(lower_level->returned), std::end(lower_level->returned), [this](const auto& pkt) { return finish_packet<4>(pkt); });

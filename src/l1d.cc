@@ -707,9 +707,9 @@ long CACHE::cache_operate<1>()
     return entry.is_translated;
   };
 
-  for (auto* ul : upper_levels) {
-    ul->check_collision();
-  }
+  // for (auto* ul : upper_levels) {
+  //   ul->check_collision();
+  // }
 
   // handle responses from lower & upper levels
   auto return_pkt_end =
