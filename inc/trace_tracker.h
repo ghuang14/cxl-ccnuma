@@ -177,7 +177,7 @@ public:
 
       if (trace.second != last_log) {
         if (repeat_count > 0) {
-          logs.emplace_back(last_duration, mem_id, FORMAT_LOG("repeat_count:", repeat_count));
+          logs.emplace_back(last_duration, mem_id, "repeat_count: " + std::to_string(repeat_count));
         }
         logs.emplace_back(duration, mem_id, trace.second);
         last_log = trace.second;
@@ -194,13 +194,14 @@ public:
     for (const auto& mem_access : tracer.mem_access_traces) {
       auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(mem_access.second->begin_time - tracer.begin_time).count() * 4;
       logs.emplace_back(mem_duration_cycle, mem_access.second->mem_access_id,
-                        FORMAT_LOG("instr_id:", tracer.instr_id, "dispatch_mem_access_id:", mem_access.first, "duration:", mem_duration_cycle));
+                        std::string("instr_id: " + std::to_string(tracer.instr_id) + " dispatch_mem_access_id: " + std::to_string(mem_access.first)
+                                    + " duration: " + std::to_string(mem_duration_cycle)));
       for (const auto& trace : mem_access.second->trace_log) {
         long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first - tracer.begin_time).count() * 4;
         uint64_t mem_id = std::numeric_limits<uint64_t>::max();
         if (trace.second != last_log) {
           if (repeat_count > 0) {
-            logs.emplace_back(last_duration, mem_id, FORMAT_LOG("repeat_count:", repeat_count));
+            logs.emplace_back(last_duration, mem_id, "repeat_count: " + std::to_string(repeat_count));
           }
           logs.emplace_back(duration, mem_id, trace.second);
           last_log = trace.second;
@@ -213,7 +214,8 @@ public:
     }
     std::sort(logs.begin(), logs.end(), [](const auto& lhs, const auto& rhs) { return std::get<0>(lhs) < std::get<0>(rhs); });
     for (const auto& log : logs) {
-      LOG_CERR_WOTIME(FORMAT_LOG("[time]", std::get<0>(log), "[mem-id]", std::get<1>(log), "[log]", std::get<2>(log)));
+      LOG_CERR_WOTIME(
+          std::string("[time] " + std::to_string(std::get<0>(log)) + " [mem-id] " + std::to_string(std::get<1>(log)) + " [log] " + std::get<2>(log)));
     }
     LOG_CERR_WOTIME("Deadlock Detected for instr_id:", tracer.instr_id, "duration:", duration_cycle, "finished.");
   }
