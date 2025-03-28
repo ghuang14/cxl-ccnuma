@@ -100,6 +100,7 @@ public:
   {
     if (active_traces.find(instr_id) == active_traces.end()) {
       if (instr_stash.find(instr_id) != instr_stash.end()) {
+        LOG_CERR_WOTIME("Deadlock Detected for old trace instr_id:", instr_id, "current trace:", trace, coh_id);
         print_tracer(instr_stash.at(instr_id), current_time);
         deadlock_check(current_time);
         std::abort();
