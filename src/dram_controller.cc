@@ -191,7 +191,7 @@ long DRAM_CHANNEL::finish_dbus_request()
       LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           champsim::channel_mapping::idx_to_component(response.from), champsim::channel_mapping::idx_to_component(response.to));
       champsim::tracker::get_instance().insert_tracer_info(
-          current_time, active_request->pkt->value().instr_ids.front(),
+          current_time, active_request->pkt->value().instr_depend_on_me,
           FORMAT_LOG(name(), _send, _resp, "address:{", response.v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(response),
                      "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
                      champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
@@ -510,7 +510,7 @@ void DRAM_CHANNEL::check_read_collision()
           response.from = pr.second;
           response.to = pr.first;
           champsim::tracker::get_instance().insert_tracer_info(
-              current_time, rq_it->value().instr_ids.front(),
+              current_time, rq_it->value().instr_depend_on_me,
               FORMAT_LOG(name(), _send, _resp, "address:{", rq_it->value().v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}),
                          _paddress(response), "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
                          champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",

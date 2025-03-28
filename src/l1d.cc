@@ -275,7 +275,7 @@ inline bool CACHE::finish_packet<1>(const response_type& packet)
   LOG(_name(node, NAME), _recv, _resp, "[v_addr]", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet),
       champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
       _request_name(mshr->first.reqs.front()));
-  champsim::tracker::get_instance().insert_tracer_info(current_time, mshr->first.reqs.front().instr_id,
+  champsim::tracker::get_instance().insert_tracer_info(current_time, mshr->first.reqs.front().instr_depend_on_me,
                                                        FORMAT_LOG(_name(node, NAME), _recv, _resp, "address:{", packet.v_address,
                                                                   _vaddress(packet, OFFSET_BITS), _paddress(packet), "}", "[from]",
                                                                   champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_),
@@ -369,6 +369,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     }
 
     if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
+      assert(mshr.first.reqs.front().instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
     return mshr.first.finalized;
@@ -420,6 +421,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     }
 
     if (mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
+      assert(mshr.first.reqs.front().instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
   }
@@ -492,7 +494,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
     if (handle_pkt.req.response_requested) {
       LOG(_name(node, NAME), _send, _resp, "[v_addr]", response.v_address, _vaddress(response, OFFSET_BITS), _paddress(response),
           champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second), _response_name(response));
-      champsim::tracker::get_instance().insert_tracer_info(current_time, handle_pkt.instr_id,
+      champsim::tracker::get_instance().insert_tracer_info(current_time, handle_pkt.instr_depend_on_me,
                                                            FORMAT_LOG(_name(node, NAME), _send, _resp, "address:{", response.v_address,
                                                                       _vaddress(response, OFFSET_BITS), _paddress(response), "}", "[to]",
                                                                       champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second),
@@ -503,6 +505,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
     }
 
     if (!handle_pkt.req.response_requested && handle_pkt.req.type_ == request_state::WRITE) {
+      assert(handle_pkt.req.instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, handle_pkt.req.instr_id);
     }
 
@@ -613,7 +616,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
           champsim::channel_mapping::idx_to_component(replacement_packet.from), _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]",
           vic_way_idx, "[cur-req]", _request_name(to_allocate.first.reqs.front()));
       champsim::tracker::get_instance().insert_tracer_info(
-          current_time, replacement_packet.instr_id,
+          current_time, replacement_packet.instr_depend_on_me,
           FORMAT_LOG(_name(node, NAME), _send, _req, "address:{", replacement_packet.v_address, _vaddress(replacement_packet, OFFSET_BITS),
                      _paddress(replacement_packet), "}", "[fake-from]", champsim::channel_mapping::idx_to_component(replacement_packet.from),
                      _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]", vic_way_idx, "[cur-req]",
@@ -652,7 +655,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
     auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
     LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
         champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr_pkt.instr_id,
+    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr_pkt.instr_depend_on_me,
                                                          FORMAT_LOG(_name(node, NAME), _send, _req, "address:{", mshr_pkt.v_address,
                                                                     _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), "}", "[from]",
                                                                     champsim::channel_mapping::idx_to_component(mshr_pkt.from),
@@ -672,7 +675,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
         champsim::channel_mapping::idx_to_component(fwd_resp.first.to), champsim::channel_mapping::idx_to_component(fwd_resp.first.from),
         _response_name(fwd_resp.first));
     champsim::tracker::get_instance().insert_tracer_info(
-        current_time, handle_pkt.instr_id,
+        current_time, handle_pkt.instr_depend_on_me,
         FORMAT_LOG(_name(node, NAME), _send, _resp, "address:{", fwd_resp.first.v_address, _vaddress(fwd_resp.first, OFFSET_BITS), _paddress(fwd_resp.first),
                    "}", "[from]", champsim::channel_mapping::idx_to_component(fwd_resp.first.to),
                    champsim::channel_mapping::idx_to_component(fwd_resp.first.from), _response_name(fwd_resp.first)),
@@ -821,7 +824,7 @@ long CACHE::cache_operate<1>()
         champsim::channel_mapping::idx_to_component(x.to), _request_name(x.req),
         handle_type == STALL ? "STALL" : (handle_type == HIT ? "HIT" : (handle_type == MISS ? "MISS" : "MERGE")));
     assert(x.instr_id == x.req.instr_id);
-    champsim::tracker::get_instance().insert_tracer_info(current_time, x.instr_id,
+    champsim::tracker::get_instance().insert_tracer_info(current_time, x.instr_depend_on_me,
                                                          FORMAT_LOG(_name(node, NAME), "address:{", x.v_address, _vaddress(x, OFFSET_BITS), _paddress(x), "}",
                                                                     "[from]", champsim::channel_mapping::idx_to_component(x.from), _request_name(x.req),
                                                                     "handled_state:", handle_type_names.at(handle_type)),

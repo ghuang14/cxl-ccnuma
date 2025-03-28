@@ -291,7 +291,7 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
   auto ret = L1I_bus.issue_read(fetch_packet, current_time);
   if (ret.first) {
     champsim::tracker::get_instance().insert_tracer_info(
-        current_time, fetch_packet.instr_id,
+        current_time, fetch_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "fetch_instruction: address:", fetch_packet.address, " v_address:", fetch_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
   }
@@ -623,6 +623,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   CacheBus::request_type data_packet;
   data_packet.v_address = sq_entry.virtual_address;
   data_packet.instr_id = sq_entry.instr_id;
+  data_packet.instr_depend_on_me = {sq_entry.instr_id};
   data_packet.ip = sq_entry.ip;
   data_packet.cpu = cpu;
   data_packet.from = champsim::channel_mapping::component_to_idx(cpu, "CPU");
@@ -636,7 +637,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
   auto ret = L1D_bus.issue_write(data_packet, current_time);
   if (ret.first) {
     champsim::tracker::get_instance().insert_tracer_info(
-        current_time, data_packet.instr_id,
+        current_time, data_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "send_write_complete_store: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
   }
@@ -648,6 +649,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   CacheBus::request_type data_packet;
   data_packet.v_address = lq_entry.virtual_address;
   data_packet.instr_id = lq_entry.instr_id;
+  data_packet.instr_depend_on_me = {lq_entry.instr_id};
   data_packet.ip = lq_entry.ip;
   data_packet.cpu = cpu;
   data_packet.from = champsim::channel_mapping::component_to_idx(cpu, "CPU");
@@ -662,7 +664,7 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
   auto ret = L1D_bus.issue_read(data_packet, current_time);
   if (ret.first) {
     champsim::tracker::get_instance().insert_tracer_info(
-        current_time, data_packet.instr_id,
+        current_time, data_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "send_read_execute_load: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
   }

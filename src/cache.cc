@@ -243,7 +243,7 @@ bool CACHE::send_pending_reqs(mshr_entry& mshr)
     auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
     LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
         champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr_pkt.instr_id,
+    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr_pkt.instr_depend_on_me,
                                                          FORMAT_LOG(_name(node, NAME), _send, _req, "address:{", mshr_pkt.v_address,
                                                                     _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), "}", "[from]",
                                                                     champsim::channel_mapping::idx_to_component(mshr_pkt.from),
@@ -901,7 +901,7 @@ void CACHE::finish_translation(const response_type& packet)
       fmt::print("[{}_TRANSLATE] finish_translation old: {} paddr: {} vaddr: {} type: {} cycle: {}\n", this->NAME, old_address, entry.address, entry.v_address,
                  access_type_names.at(champsim::to_underlying(entry.type)), this->current_time.time_since_epoch() / this->clock_period);
     }
-    champsim::tracker::get_instance().insert_tracer_info(current_time, entry.req.instr_id,
+    champsim::tracker::get_instance().insert_tracer_info(current_time, entry.req.instr_depend_on_me,
                                                          FORMAT_LOG("cpu", cpu, NAME, "finish_translation: old_v_address:", old_address, "address:",
                                                                     entry.req.address, "v_address:", entry.req.v_address, "type:", _request_name(entry.req)),
                                                          entry.req.coh_access_id.first);
@@ -943,7 +943,7 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
     q_entry.translate_issued = lower_translate->add_rq(fwd_pkt, current_time);
     LOG(_name(node, NAME), " issue_translation instr_id:", q_entry.instr_id, " paddr:", _paddress(q_entry), " vaddr:", _vaddress(q_entry, OFFSET_BITS),
         _paddress(q_entry), " type:", _request_name(q_entry.req), q_entry.translate_issued);
-    champsim::tracker::get_instance().insert_tracer_info(current_time, q_entry.instr_id,
+    champsim::tracker::get_instance().insert_tracer_info(current_time, q_entry.instr_depend_on_me,
                                                          FORMAT_LOG("cpu", cpu, NAME, "issue_translation: address:{", q_entry.v_address,
                                                                     _vaddress(q_entry, OFFSET_BITS), _paddress(q_entry), "}", _request_name(q_entry.req)),
                                                          q_entry.req.coh_access_id.first);
