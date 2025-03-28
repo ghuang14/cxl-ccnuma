@@ -104,7 +104,7 @@ CACHE::tag_lookup_type::tag_lookup_type(const request_type& req_, bool local_pre
 }
 
 CACHE::mshr_type::mshr_type(const tag_lookup_type& req_, champsim::chrono::clock::time_point _time_enqueued)
-    : address(req_.address), v_address(req_.v_address), ip(req_.ip), instr_id(req_.instr_id), cpu(req_.cpu), reqs({1, req_.req}),
+    : address(req_.address), v_address(req_.v_address), ip(req_.ip), instr_id(req_.instr_id), cpu(req_.cpu), reqs(1, {req_.req}),
       prefetch_from_this(req_.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req_.instr_depend_on_me)
 {
 }
