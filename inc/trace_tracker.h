@@ -81,7 +81,7 @@ public:
   void insert_tracer_info(const champsim::chrono::clock::time_point& current_time, const std::vector<uint64_t>& instr_deps, const std::string& trace,
                           uint64_t coh_id = std::numeric_limits<uint64_t>::max())
   {
-    assert(!instr_deps.empty());
+    CHAMPSIM_ASSERT(!instr_deps.empty(), instr_deps.size(), trace, coh_id);
     for (const auto& instr_id : instr_deps) {
       insert_tracer_info(current_time, instr_id, trace, coh_id);
     }
