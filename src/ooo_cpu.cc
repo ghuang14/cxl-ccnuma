@@ -739,7 +739,12 @@ long O3_CPU::handle_memory_return()
     // LOG(name(), cpu, "L1D", "handle_memory_return", l1d_it->v_address, l1d_it->address);
     for (auto& lq_entry : LQ) {
       if (lq_entry.has_value() && lq_entry->fetch_issued && lq_entry->virtual_address == l1d_it->v_address) {
-        assert(l1d_it->instr_depend_on_me.size() == 1 && lq_entry->instr_id == l1d_it->instr_depend_on_me.front());
+        if (!(l1d_it->instr_depend_on_me.size() == 1 && lq_entry->instr_id == l1d_it->instr_depend_on_me.front())) {
+          champsim::tracker::get_instance().full_print(current_time);
+        }
+        CHAMPSIM_ASSERT(l1d_it->instr_depend_on_me.size() == 1 && lq_entry->instr_id == l1d_it->instr_depend_on_me.front(), lq_entry->instr_id,
+                        l1d_it->instr_depend_on_me.size(), l1d_it->instr_depend_on_me.empty() ? "empty" : std::to_string(l1d_it->instr_depend_on_me.front()),
+                        lq_entry->virtual_address, l1d_it->v_address, l1d_it->address);
         // assert(time_stats.find(lq_entry->instr_id) != time_stats.end());
         // auto start = time_stats.at(lq_entry->instr_id);
         // auto duration_ = current_time.time_since_epoch() / clock_period - start;
