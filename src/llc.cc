@@ -878,6 +878,10 @@ inline bool CACHE::try_hit<3>(const tag_lookup_type& handle_pkt, std::tuple<set_
       auto& cache_view = get_cache_view();
       cache_view.remove_valid(way->first.address, handle_pkt.to);
     }
+
+    if (handle_pkt.req.type_ == request_type::PUTX) {
+      champsim::tracker::get_instance().remove(current_time, handle_pkt.instr_id);
+    }
   }
 
   return true;
