@@ -630,6 +630,12 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
         cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
       }
 
+      if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_type::PUTX && !mshr.first.reqs.front().response_requested) {
+        // triggered from a replacement request
+        assert(mshr.first.reqs.front().instr_depend_on_me.size() == 1
+               && mshr.first.reqs.front().instr_depend_on_me.front() == mshr.first.reqs.front().instr_id);
+        champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
+      }
       return true;
     }
     return false;
@@ -678,6 +684,12 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
       // try_unlock if current req if finished
       auto& cache_view = get_cache_view();
       cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
+    }
+
+    if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_type::PUTX && !mshr.first.reqs.front().response_requested) {
+      // triggered from a replacement request
+      assert(mshr.first.reqs.front().instr_depend_on_me.size() == 1 && mshr.first.reqs.front().instr_depend_on_me.front() == mshr.first.reqs.front().instr_id);
+      champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
   }
   return mshr.first.finalized;
@@ -967,6 +979,7 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
                      _cache_state(vic_way->second), _request_name(replacement_packet), "[vic_idx]", vic_way_idx, "[cur-req]",
                      _request_name(to_allocate.first.reqs.front()), "[cur-state]", _cache_state(to_allocate.second)),
           replacement_packet.coh_access_id.first);
+      champsim::tracker::get_instance().update_store_count(replacement_packet.instr_id);
       to_allocate.first.pending_reqs.push_back(replacement_packet);
       dispatch_pkts.push_back(3);
     }
@@ -990,6 +1003,13 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
                                                  to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_);
         assert(unlock);
       }
+      champsim::tracker::get_instance().insert_tracer_info(current_time, handle_pkt.instr_depend_on_me,
+                                                           FORMAT_LOG(_name(node, NAME), "[finish-replacement-I]", "address:{", handle_pkt.v_address,
+                                                                      _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "}", "[from]",
+                                                                      champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(way->second),
+                                                                      _request_name(handle_pkt.req), _request_name(to_allocate.first.reqs.front())),
+                                                           handle_pkt.req.coh_access_id.first);
+      champsim::tracker::get_instance().remove(current_time, handle_pkt.instr_id);
       return true;
     }
   }
