@@ -120,6 +120,7 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   packet.is_translated = true;
   assert(!source.instr_depend_on_me.empty());
   packet.instr_id = source.instr_depend_on_me.front();
+  packet.instr_depend_on_me = source.instr_depend_on_me;
   packet.type_ = request_type::TRANSLATION;
   packet.coh_access_id.first = CACHE::get_unique_id();
   packet.coh_access_id.second = champsim::channel_mapping::component_to_idx(packet.cpu, "L1D");
