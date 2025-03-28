@@ -56,6 +56,7 @@ public:
 
     explicit instr_trace(uint64_t instr_id_, champsim::chrono::clock::time_point current_time) : instr_id(instr_id_), begin_time(current_time) {}
     instr_trace(instr_trace&& other) = default;
+    instr_trace(const instr_trace&) = default;
     instr_trace& operator=(const instr_trace&) = default;
     instr_trace& operator=(instr_trace&&) = default;
     ~instr_trace() = default;
@@ -77,7 +78,7 @@ public:
 
 private:
   std::unordered_map<uint64_t, instr_trace> active_traces;
-  std::set<uint64_t> instr_stash;
+  std::unordered_map<uint64_t, instr_trace> instr_stash;
 
 public:
   void insert_tracer_info(const champsim::chrono::clock::time_point& current_time, const std::vector<uint64_t>& instr_deps, const std::string& trace,
@@ -94,6 +95,38 @@ public:
     if (active_traces.find(instr_id) == active_traces.end()) {
       if (instr_stash.find(instr_id) != instr_stash.end()) {
         LOG_CERR("Deadlock Detected for instr_id:", instr_id, "already in stash.", trace, coh_id);
+        std::string last_log;
+        uint32_t repeat_count = 0;
+        for (const auto& trace : instr_stash.at(instr_id).trace_log) {
+          if (trace.second != last_log) {
+            if (repeat_count > 0) {
+              LOG_CERR_WOTIME("repeat_count:", repeat_count);
+            }
+            LOG_CERR_WOTIME(trace.second);
+            last_log = trace.second;
+            repeat_count = 0;
+          } else {
+            repeat_count++;
+          }
+        }
+        repeat_count = 0;
+        last_log.clear();
+        for (const auto& mem_access : instr_stash.at(instr_id).mem_access_traces) {
+          auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - mem_access.second->begin_time).count() * 4;
+          LOG_CERR_WOTIME("instr_id:", instr_id, "dispatch_mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
+          for (const auto& trace : mem_access.second->trace_log) {
+            if (trace.second != last_log) {
+              if (repeat_count > 0) {
+                LOG_CERR_WOTIME("repeat_count:", repeat_count);
+              }
+              LOG_CERR_WOTIME(trace.second);
+              last_log = trace.second;
+              repeat_count = 0;
+            } else {
+              repeat_count++;
+            }
+          }
+        }
         deadlock_check(current_time);
         std::abort();
       }
@@ -115,8 +148,9 @@ public:
   {
     auto ret = active_traces.find(instr_id) != active_traces.end();
     if (ret) {
+      auto trace_data = active_traces.at(instr_id);
+      instr_stash.insert({instr_id, std::move(trace_data)});
       active_traces.erase(instr_id);
-      instr_stash.insert(instr_id);
     }
     return ret;
   }
