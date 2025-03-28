@@ -712,7 +712,7 @@ long O3_CPU::handle_memory_return()
     auto& l1i_entry = L1I_bus.lower_level->returned.front();
     while (l1i_bw.has_remaining() && !l1i_entry.instr_depend_on_me.empty()) {
       auto fetched = std::find_if(std::begin(IFETCH_BUFFER), std::end(IFETCH_BUFFER), ooo_model_instr::matches_id(l1i_entry.instr_depend_on_me.front()));
-      if (fetched != std::end(IFETCH_BUFFER) && champsim::block_number{fetched->ip} == champsim::block_number{l1i_entry.v_address} && fetched->fetch_issued) {
+      if (fetched != std::end(IFETCH_BUFFER) && fetched->ip == l1i_entry.v_address && fetched->fetch_issued) {
         fetched->fetch_completed = true;
         l1i_bw.consume();
         ++progress;
@@ -738,7 +738,7 @@ long O3_CPU::handle_memory_return()
   for (champsim::bandwidth l1d_bw{L1D_BANDWIDTH}; l1d_bw.has_remaining() && l1d_it != std::end(L1D_bus.lower_level->returned); l1d_bw.consume(), ++l1d_it) {
     // LOG(name(), cpu, "L1D", "handle_memory_return", l1d_it->v_address, l1d_it->address);
     for (auto& lq_entry : LQ) {
-      if (lq_entry.has_value() && lq_entry->fetch_issued && champsim::block_number{lq_entry->virtual_address} == champsim::block_number{l1d_it->v_address}) {
+      if (lq_entry.has_value() && lq_entry->fetch_issued && lq_entry->virtual_address == l1d_it->v_address) {
         // assert(time_stats.find(lq_entry->instr_id) != time_stats.end());
         // auto start = time_stats.at(lq_entry->instr_id);
         // auto duration_ = current_time.time_since_epoch() / clock_period - start;
