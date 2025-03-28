@@ -369,7 +369,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     }
 
     if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
-      assert(mshr.first.reqs.front().instr_depend_on_me.empty());
+      assert(!mshr.first.reqs.front().instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
     return mshr.first.finalized;
@@ -421,7 +421,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     }
 
     if (mshr.first.reqs.front().type_ == request_state::WRITE && !mshr.first.reqs.front().response_requested) {
-      assert(mshr.first.reqs.front().instr_depend_on_me.empty());
+      assert(!mshr.first.reqs.front().instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
   }
@@ -505,7 +505,7 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
     }
 
     if (!handle_pkt.req.response_requested && handle_pkt.req.type_ == request_state::WRITE) {
-      assert(handle_pkt.req.instr_depend_on_me.empty());
+      assert(!handle_pkt.req.instr_depend_on_me.empty());
       champsim::tracker::get_instance().remove(current_time, handle_pkt.req.instr_id);
     }
 
