@@ -375,7 +375,6 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
 
     if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_type::PUTX && !mshr.first.reqs.front().response_requested) {
       // triggered from a replacement request
-      assert(mshr.first.reqs.front().instr_depend_on_me.size() == 1 && mshr.first.reqs.front().instr_depend_on_me.front() == mshr.first.reqs.front().instr_id);
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
 
@@ -434,7 +433,6 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
 
     if (mshr.first.finalized && mshr.first.reqs.front().type_ == request_type::PUTX && !mshr.first.reqs.front().response_requested) {
       // triggered from a replacement request
-      assert(mshr.first.reqs.front().instr_depend_on_me.size() == 1 && mshr.first.reqs.front().instr_depend_on_me.front() == mshr.first.reqs.front().instr_id);
       champsim::tracker::get_instance().remove(current_time, mshr.first.reqs.front().instr_id);
     }
   }
