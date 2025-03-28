@@ -321,9 +321,10 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
   }
 
   enum _level { L1 = 1, L2 = 2, L3 = 3, L4 = 4 };
-  const auto redirect = (level == L1)   ? should_redirect<1>(handle_pkt, way->second)
-                        : (level == L3) ? should_redirect<3>(handle_pkt, way->second)
-                                        : should_redirect<4>(handle_pkt, way->second);
+  const auto redirect = hit ? ((level == L1)   ? should_redirect<1>(handle_pkt, way->second)
+                               : (level == L3) ? should_redirect<3>(handle_pkt, way->second)
+                                               : should_redirect<4>(handle_pkt, way->second))
+                            : false;
 
   if ((hit && redirect) || !hit) {
     if (MSHR.size() == MSHR_SIZE) {

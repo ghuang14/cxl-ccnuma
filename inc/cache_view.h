@@ -3,6 +3,7 @@
 
 #include <bitset>
 #include <cassert>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,6 +46,7 @@ private:
     std::array<std::array<uint64_t, CPU_MAXNUM>, CACHE_LEVEL> mem_access_id{0};
     std::array<std::array<uint32_t, CPU_MAXNUM>, CACHE_LEVEL> init_cache_id{std::numeric_limits<uint32_t>::max()};
     std::array<std::array<bool, CPU_MAXNUM>, CACHE_LEVEL> valid{false};
+    int32_t valid_count{0};
   };
 
   uint32_t per_cluster_node_count_{2}; // Todo(gh14): init from config
@@ -54,11 +56,23 @@ private:
 
   std::unordered_map<uint64_t, std::vector<uint32_t>> phys_map_;
   std::unordered_map<uint64_t, std::vector<uint32_t>> virt_map_;
+  std::thread view_thread_;
 
 public:
   static cache_view& get_instance()
   {
     static cache_view instance;
+    static std::once_flag flag;
+    std::call_once(flag, [&]() {
+      instance.view_thread_ = std::thread([&]() {
+        while (true) {
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          LOG_CERR("cache_view", "phys_map", instance.phys_map_.size(), "virt_map", instance.virt_map_.size(), "cache_locks_map",
+                   instance.cache_locks_map_.size());
+        }
+      });
+    });
+
     return instance;
   }
 
@@ -96,6 +110,7 @@ public:
     cache_map.at(addr).valid[cache_level][node_id] = true;
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
+    cache_map.at(addr).valid_count++;
     LOG("add_valid", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id);
     return true;
   }
@@ -130,6 +145,10 @@ public:
     cache_map.at(addr).valid[cache_level][node_id] = false;
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
+    cache_map.at(addr).valid_count--;
+    if (cache_map.at(addr).valid_count == 0) {
+      cache_map.erase(addr);
+    }
     return true;
   }
   bool tryunlock(uint32_t cache_id, champsim::address cache_addr, uint64_t mem_access_id, champsim::channel::request_type::request_state /*req_type*/)

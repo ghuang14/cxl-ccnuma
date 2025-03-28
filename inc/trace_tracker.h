@@ -105,15 +105,22 @@ public:
     return ret;
   }
 
-  void deadlock_check(const champsim::chrono::clock::time_point& current_time)
+  bool deadlock_check(const champsim::chrono::clock::time_point& current_time)
   {
+    auto ret = false;
     auto deadlock_count = 0;
     for (const auto& instr : active_traces) {
       auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
       if (duration_cycle >= deadlock_cycle) {
         deadlock_count++;
+        ret = true;
       }
     }
+
+    if (!ret) {
+      return ret;
+    }
+
     LOG_CERR_WOTIME("Deadlock Check for active instructions count:", active_traces.size(), deadlock_count);
     for (const auto& instr : active_traces) {
       auto duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - instr.second.begin_time).count() * 4;
@@ -124,7 +131,7 @@ public:
         }
         for (const auto& mem_access : instr.second.mem_access_traces) {
           auto mem_duration_cycle = std::chrono::duration_cast<champsim::chrono::nanoseconds>(current_time - mem_access.second->begin_time).count() * 4;
-          LOG_CERR_WOTIME("instr_id:", instr.first, "mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
+          LOG_CERR_WOTIME("instr_id:", instr.first, "dispatch_mem_access_id:", mem_access.first, "duration:", mem_duration_cycle);
           for (const auto& trace : mem_access.second->trace_log) {
             LOG_CERR_WOTIME(trace.second);
           }
@@ -133,6 +140,7 @@ public:
       }
     }
     LOG_CERR_WOTIME("Deadlock Check for active instructions count:", active_traces.size(), deadlock_count, "finished.");
+    return ret;
   }
 
   static tracker& get_instance()

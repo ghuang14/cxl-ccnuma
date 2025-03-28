@@ -447,8 +447,8 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
   {
     LOG(_name(node, NAME), _recv, _req, _hit, "[v_addr]", handle_pkt.v_address, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt),
         champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(way->second), _request_name(handle_pkt.req));
-    get_cache_view().add_phys_mapping(handle_pkt.address, cpu);
-    get_cache_view().add_virt_mapping(handle_pkt.v_address, cpu);
+    // get_cache_view().add_phys_mapping(handle_pkt.address, cpu);
+    // get_cache_view().add_virt_mapping(handle_pkt.v_address, cpu);
 
     sim_stats.hits.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
     response_type response{handle_pkt.address, handle_pkt.v_address, way->first.data, metadata_thru, handle_pkt.instr_depend_on_me};
@@ -492,11 +492,12 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
     if (handle_pkt.req.response_requested) {
       LOG(_name(node, NAME), _send, _resp, "[v_addr]", response.v_address, _vaddress(response, OFFSET_BITS), _paddress(response),
           champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second), _response_name(response));
-      champsim::tracker::get_instance().insert_tracer_info(
-          current_time, handle_pkt.instr_id,
-          FORMAT_LOG(_name(node, NAME), _send, _resp, "address:{", response.v_address, _vaddress(response, OFFSET_BITS), _paddress(response), "}", "[to]",
-                     champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second), _response_name(response)),
-          handle_pkt.req.coh_access_id.first);
+      champsim::tracker::get_instance().insert_tracer_info(current_time, handle_pkt.instr_id,
+                                                           FORMAT_LOG(_name(node, NAME), _send, _resp, "address:{", response.v_address,
+                                                                      _vaddress(response, OFFSET_BITS), _paddress(response), "}", "[to]",
+                                                                      champsim::channel_mapping::idx_to_component(response.to), _cache_state(way->second),
+                                                                      _response_name(response), _request_name(handle_pkt.req)),
+                                                           handle_pkt.req.coh_access_id.first);
       auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
       channel->add_returned(response, current_time);
     }
@@ -554,8 +555,8 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
   LOG(_name(node, NAME), _recv, _req, _miss, "[v_addr]", handle_pkt.v_address, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "[ins_id]",
       handle_pkt.instr_id, champsim::channel_mapping::idx_to_component(handle_pkt.from), "[cur-state]", _cache_state(cur_state), "[to]",
       _cache_state(to_allocate.second), "[req-type]", _request_name(to_allocate.first.reqs.front()), "[fwd-pkt-count]", to_allocate.first.pending_reqs.size());
-  get_cache_view().add_phys_mapping(handle_pkt.address, cpu);
-  get_cache_view().add_virt_mapping(handle_pkt.v_address, cpu);
+  // get_cache_view().add_phys_mapping(handle_pkt.address, cpu);
+  // get_cache_view().add_virt_mapping(handle_pkt.v_address, cpu);
 
   const auto should_replace = (way == set_end);
   if (should_replace) {

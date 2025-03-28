@@ -135,14 +135,20 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
             break;
           }
         }
-        LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
         livelock_instr[cpu.cpu] = cpu.sim_instr();
+        LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
+        const auto deadlock_req_detect = champsim::tracker::get_instance().deadlock_check(global_clock.now());
+        if (deadlock_req_detect) {
+          std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
+          LOG_CERR_WOTIME("Deadlock detected", cpu.cpu, cpu.sim_instr());
+          std::abort();
+        }
       }
 
-      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle());
-      std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle(),
-               " done");
+      // LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle());
+      // std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
+      // LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle(),
+      //          " done");
       livelock_timer = 0;
     }
 
