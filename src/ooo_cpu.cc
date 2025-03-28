@@ -552,6 +552,9 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
 
   // store
   for (auto& dmem : instr.destination_memory) {
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
+                                                         FORMAT_LOG("cpu:", cpu, "dispatch_store: v_address:", dmem, "instr_id:", instr.instr_id));
+    champsim::tracker::get_instance().update_store_count(instr.instr_id);
     SQ.emplace_back(dmem, instr.instr_id, instr.ip, instr.asid); // add it to the store queue
   }
 
@@ -760,6 +763,7 @@ long O3_CPU::handle_memory_return()
 long O3_CPU::retire_rob()
 {
   auto [retire_begin, retire_end] =
+      // DEBUG
       champsim::get_span_p(std::cbegin(ROB), std::cend(ROB), champsim::bandwidth{RETIRE_WIDTH}, [](const auto& x) { return x.completed; });
   assert(std::distance(retire_begin, retire_end) >= 0); // end succeeds begin
   if constexpr (champsim::debug_print) {
