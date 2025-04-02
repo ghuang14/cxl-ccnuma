@@ -1,5 +1,5 @@
 {
-    "executable_name": "champsim-test",
+    "executable_name": "champsim-test-monitor",
     "block_size": 64,
     "page_size": 4096,
     "heartbeat_frequency": 1000000,
@@ -95,7 +95,7 @@
 
     "L1I": {
         "sets": 128,
-        "ways": 16,
+        "ways": 8,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -110,8 +110,8 @@
     },
 
     "L1D": {
-        "sets": 64,
-        "ways": 16,
+        "sets": 128,
+        "ways": 8,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -143,8 +143,8 @@
 
     "LLC": {
         "frequency": 4000,
-        "sets": 8192,
-        "ways": 32,
+        "sets": 4096,
+        "ways": 11,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -170,7 +170,7 @@
     "DIR": {
         "frequency": 4000,
         "sets": 32768,
-        "ways": 128,
+        "ways": 12,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
