@@ -114,6 +114,16 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
       stalled_cycle = 0;
     }
 
+    const auto deadlock_req_detect = champsim::tracker::get_instance().deadlock_check(global_clock.now());
+    if (deadlock_req_detect) {
+      LOG_CERR_WOTIME("Full trace...");
+      champsim::tracker::get_instance().full_print(global_clock.now());
+      LOG_CERR_WOTIME("Full deadlock check...");
+      std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
+      LOG_CERR_WOTIME("Deadlock detected", env.cpu_view().front().get().sim_instr());
+      std::abort();
+    }
+
     // Livelock detect, every livelock_period cycles, check progress and alert the user
     livelock_timer++;
     if (livelock_timer >= livelock_period) {
@@ -137,15 +147,6 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
         }
         livelock_instr[cpu.cpu] = cpu.sim_instr();
         LOG_CERR(cpu.cpu, "current sim_instr", cpu.sim_instr(), "current sim_cycle", cpu.sim_cycle());
-        const auto deadlock_req_detect = champsim::tracker::get_instance().deadlock_check(global_clock.now());
-        if (deadlock_req_detect) {
-          LOG_CERR_WOTIME("Full trace...");
-          champsim::tracker::get_instance().full_print(global_clock.now());
-          LOG_CERR_WOTIME("Full deadlock check...");
-          std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-          LOG_CERR_WOTIME("Deadlock detected", cpu.cpu, cpu.sim_instr());
-          std::abort();
-        }
       }
 
       // LOG_CERR("Print Status in Phase ", phase_name, " at sim_instr ", env.cpu_view().front().get().sim_instr(), env.cpu_view().front().get().sim_cycle());
@@ -498,10 +499,10 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   // init channel link latency
   // per node LLC <--> per node RC
   {
-      // for (auto& llc : llcs) {
-      //   llc.first.get().lower_level->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
-      //   llc.first.get().lower_level_in_req->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
-      // }
+    // for (auto& llc : llcs) {
+    //   llc.first.get().lower_level->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+    //   llc.first.get().lower_level_in_req->link_latency = champsim::channel_mapping::link_latency(champsim::channel_mapping::LLC_RC);
+    // }
   } // per node RC <--> cluster DIR
   {
     // for (auto& per_node_rc : per_node_rcs) {

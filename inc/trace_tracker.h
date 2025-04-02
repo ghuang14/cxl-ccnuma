@@ -49,7 +49,8 @@ public:
   {
   public:
     uint64_t instr_id{0};
-    uint64_t store_count{0};
+    std::unordered_map<uint64_t, uint64_t> pending_mem_access{{std::numeric_limits<uint64_t>::max(), std::numeric_limits<uint64_t>::max()}};
+    bool has_store{false};
     std::unordered_map<uint64_t, std::shared_ptr<mem_access_trace>> mem_access_traces;
 
     champsim::chrono::clock::time_point begin_time{};
@@ -82,11 +83,63 @@ private:
   std::unordered_map<uint64_t, instr_trace> instr_stash;
 
 public:
-  void update_store_count(uint64_t instr_id)
+  void update_pending_mem_access_count(const std::vector<uint64_t>& instr_deps, uint64_t mem_access_id, uint64_t expected_dest)
+  {
+    for (const auto& instr_id : instr_deps) {
+      update_pending_mem_access_count(instr_id, mem_access_id, expected_dest);
+    }
+  }
+  void update_pending_mem_access_count(uint64_t instr_id, uint64_t mem_access_id, uint64_t expected_dest)
   {
     assert(active_traces.find(instr_id) != active_traces.end());
-    active_traces.at(instr_id).store_count++;
+    active_traces.at(instr_id).pending_mem_access.insert({mem_access_id, expected_dest});
   }
+
+  bool remove(const std::vector<uint64_t>& instr_deps, uint64_t mem_access_id, uint64_t dest)
+  {
+    bool ret = true;
+    for (const auto& instr_id : instr_deps) {
+      ret &= remove(instr_id, mem_access_id, dest);
+    }
+    return ret;
+  }
+  bool remove(uint64_t instr_id, uint64_t mem_access_id, uint64_t dest)
+  {
+    auto ret = active_traces.find(instr_id) != active_traces.end();
+    if (ret) {
+      const auto can_remove = active_traces.at(instr_id).pending_mem_access.find(mem_access_id) != active_traces.at(instr_id).pending_mem_access.end()
+                              && active_traces.at(instr_id).pending_mem_access.at(mem_access_id) == dest;
+      if (can_remove) {
+        active_traces.at(instr_id).pending_mem_access.erase(mem_access_id);
+      }
+
+      // check this instr is finalized
+      if (!active_traces.at(instr_id).pending_mem_access.empty()) {
+        return false;
+      } else if (active_traces.at(instr_id).has_store && mem_access_id == std::numeric_limits<uint64_t>::max()) {
+        // current remove initiated by cpu when store not being sent yet
+        return false;
+      }
+
+      auto trace_data = active_traces.at(instr_id);
+      instr_stash.insert({instr_id, std::move(trace_data)});
+      active_traces.erase(instr_id);
+    }
+    return ret;
+  }
+
+  void set_has_store(const std::vector<uint64_t>& instr_deps)
+  {
+    for (const auto& instr_id : instr_deps) {
+      set_has_store(instr_id);
+    }
+  }
+  void set_has_store(uint64_t instr_id)
+  {
+    assert(active_traces.find(instr_id) != active_traces.end());
+    active_traces.at(instr_id).has_store = true;
+  }
+
   void insert_tracer_info(const champsim::chrono::clock::time_point& current_time, const std::vector<uint64_t>& instr_deps, const std::string& trace,
                           uint64_t coh_id = std::numeric_limits<uint64_t>::max())
   {
@@ -117,23 +170,6 @@ public:
       }
       instr_trace.mem_access_traces.at(coh_id)->trace_log.emplace_back(current_time, trace);
     }
-  }
-
-  bool remove(const champsim::chrono::clock::time_point& current_time, uint64_t instr_id)
-  {
-    auto ret = active_traces.find(instr_id) != active_traces.end();
-    if (ret) {
-      // check if is final
-      if (active_traces.at(instr_id).store_count == 0) {
-        auto trace_data = active_traces.at(instr_id);
-        instr_stash.insert({instr_id, std::move(trace_data)});
-        active_traces.erase(instr_id);
-        return ret;
-      }
-      active_traces.at(instr_id).store_count--;
-      return false;
-    }
-    return ret;
   }
 
   bool deadlock_check(const champsim::chrono::clock::time_point& current_time)

@@ -131,14 +131,12 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
 
   bool success = lower_level->add_rq(packet, current_time);
   if (success) {
-    if (packet.instr_id != 0) {
-      champsim::tracker::get_instance().insert_tracer_info(current_time, packet.instr_depend_on_me,
-                                                           FORMAT_LOG(NAME, _send, _req, "address:{", packet.v_address,
-                                                                      _vaddress(packet, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(packet), "}",
-                                                                      "[from]", champsim::channel_mapping::idx_to_component(packet.from),
-                                                                      champsim::channel_mapping::idx_to_component(packet.to), _request_name(packet)),
-                                                           packet.coh_access_id.first);
-    }
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, packet.instr_depend_on_me,
+        FORMAT_LOG(NAME, _send, _req, "address:{", packet.v_address, _vaddress(packet, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(packet), "}", "[from]",
+                   champsim::channel_mapping::idx_to_component(packet.from), champsim::channel_mapping::idx_to_component(packet.to), _request_name(packet)),
+        packet.coh_access_id.first);
+    champsim::tracker::get_instance().update_pending_mem_access_count(packet.instr_depend_on_me, packet.coh_access_id.first, packet.coh_access_id.second);
     return source;
   }
 
@@ -261,8 +259,7 @@ void PageTableWalker::begin_phase()
 // LCOV_EXCL_START Exclude the following function from LCOV
 void PageTableWalker::print_deadlock()
 {
-  champsim::range_print_deadlock(MSHR, NAME + "_MSHR", "address: {} v_address: {} translation_level: {}", [](const auto& entry) {
-    return std::tuple{entry.address, entry.v_address, entry.translation_level};
-  });
+  champsim::range_print_deadlock(MSHR, NAME + "_MSHR", "address: {} v_address: {} translation_level: {}",
+                                 [](const auto& entry) { return std::tuple{entry.address, entry.v_address, entry.translation_level}; });
 }
 // LCOV_EXCL_STOP

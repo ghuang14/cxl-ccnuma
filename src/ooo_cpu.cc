@@ -20,6 +20,8 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <fmt/chrono.h>
@@ -294,6 +296,8 @@ bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, s
         current_time, fetch_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "fetch_instruction: address:", fetch_packet.address, " v_address:", fetch_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
+    champsim::tracker::get_instance().update_pending_mem_access_count(fetch_packet.instr_depend_on_me, ret.second,
+                                                                      champsim::channel_mapping::component_to_idx(cpu, "L1I"));
   }
   return ret.first;
 }
@@ -554,7 +558,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
   for (auto& dmem : instr.destination_memory) {
     champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
                                                          FORMAT_LOG("cpu:", cpu, "dispatch_store: v_address:", dmem, "instr_id:", instr.instr_id));
-    champsim::tracker::get_instance().update_store_count(instr.instr_id);
+    champsim::tracker::get_instance().set_has_store(instr.instr_id);
     SQ.emplace_back(dmem, instr.instr_id, instr.ip, instr.asid); // add it to the store queue
   }
 
@@ -643,6 +647,8 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
         current_time, data_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "send_write_complete_store: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
+    champsim::tracker::get_instance().update_pending_mem_access_count(data_packet.instr_depend_on_me, ret.second,
+                                                                      champsim::channel_mapping::component_to_idx(cpu, "L1D"));
   }
   return ret.first;
 }
@@ -670,6 +676,8 @@ bool O3_CPU::execute_load(const LSQ_ENTRY& lq_entry)
         current_time, data_packet.instr_depend_on_me,
         FORMAT_LOG("cpu:", cpu, "send_read_execute_load: address:", data_packet.address, " v_address:", data_packet.v_address, "mem_access_id:", ret.second),
         ret.second);
+    champsim::tracker::get_instance().update_pending_mem_access_count(data_packet.instr_depend_on_me, ret.second,
+                                                                      champsim::channel_mapping::component_to_idx(cpu, "L1D"));
   }
   return ret.first;
 }
@@ -682,7 +690,10 @@ void O3_CPU::do_complete_execution(ooo_model_instr& instr)
   }
 
   instr.completed = true;
-  champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id, FORMAT_LOG("cpu:", cpu, "complete_execution: instr_id:", instr.instr_id));
+  champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
+                                                       FORMAT_LOG("cpu:", cpu, "complete_execution: instr_id:", instr.instr_id, instr.num_mem_ops(),
+                                                                  instr.completed_mem_ops, instr.destination_memory.size(), instr.source_memory.size(),
+                                                                  instr.completed));
 
   if (instr.branch_mispredicted) {
     fetch_resume_time = current_time + BRANCH_MISPREDICT_PENALTY;
@@ -764,7 +775,6 @@ long O3_CPU::handle_memory_return()
 long O3_CPU::retire_rob()
 {
   auto [retire_begin, retire_end] =
-      // DEBUG
       champsim::get_span_p(std::cbegin(ROB), std::cend(ROB), champsim::bandwidth{RETIRE_WIDTH}, [](const auto& x) { return x.completed; });
   assert(std::distance(retire_begin, retire_end) >= 0); // end succeeds begin
   if constexpr (champsim::debug_print) {
@@ -772,7 +782,9 @@ long O3_CPU::retire_rob()
       fmt::print("[ROB] retire_rob instr_id: {} is retired cycle: {}\n", x.instr_id, cycle);
     });
   }
-  std::for_each(retire_begin, retire_end, [this](const ooo_model_instr& x) { champsim::tracker::get_instance().remove(current_time, x.instr_id); });
+  std::for_each(retire_begin, retire_end, [this](const ooo_model_instr& x) {
+    champsim::tracker::get_instance().remove(x.instr_id, std::numeric_limits<uint64_t>::max(), std::numeric_limits<uint64_t>::max());
+  });
 
   // commit register writes to backend RAT
   // and recycle the old physical registers
