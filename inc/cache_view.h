@@ -137,7 +137,6 @@ public:
     auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
-      cache_map.insert({addr, cache_locks()});
       return false;
     }
 
@@ -156,7 +155,6 @@ public:
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
-      cache_map.insert({addr, cache_locks()});
       return false;
     }
     auto& cache_meta = cache_map.at(addr);
@@ -223,7 +221,7 @@ public:
     auto cache_level = channel_mapping::idx_to_cache_level(cur_cache_id);
     auto& cache_map = this->cache_locks_map_;
     if (cache_map.find(addr) == cache_map.end()) {
-      cache_map.insert({addr, cache_locks()});
+      return false;
     }
     LOG("ownlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, mem_access_id,
         cache_map.at(addr).mem_access_id[cache_level][node_id]);

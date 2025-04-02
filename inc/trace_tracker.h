@@ -122,7 +122,7 @@ public:
       }
 
       auto trace_data = active_traces.at(instr_id);
-      instr_stash.insert({instr_id, std::move(trace_data)});
+      // instr_stash.insert({instr_id, std::move(trace_data)});
       active_traces.erase(instr_id);
     }
     return ret;

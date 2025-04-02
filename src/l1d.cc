@@ -215,6 +215,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
       resp_pkt.from = handle_pkt.to;
       resp_pkt.to = handle_pkt.from;
       resp_pkt.type_ = response_state::ACK;
+      resp_pkt.ack = -1;
       resp_pkt.dirty = way->first.dirty;
       assert((way->second.state_ == STATE::M && way->first.dirty) || (way->second.state_ == STATE::E && !way->first.dirty));
       to_allocate.second.state_ = STATE::I;

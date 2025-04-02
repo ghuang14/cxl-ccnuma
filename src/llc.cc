@@ -537,12 +537,13 @@ inline bool CACHE::finish_packet<3>(const response_type& packet)
   LOG(_name(node, NAME), _recv, _resp, "[v_addr]", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet),
       champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
       _request_name(mshr->first.reqs.front()));
-  champsim::tracker::get_instance().insert_tracer_info(current_time, mshr->first.reqs.front().instr_depend_on_me,
-                                                       FORMAT_LOG(_name(node, NAME), _recv, _resp, "address:{", packet.v_address,
-                                                                  _vaddress(packet, OFFSET_BITS), _paddress(packet), "}", "[from]",
-                                                                  champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_),
-                                                                  _cache_state(mshr->second), _response_name(packet), _request_name(mshr->first.reqs.front())),
-                                                       mshr->first.reqs.front().coh_access_id.first);
+  champsim::tracker::get_instance().insert_tracer_info(
+      current_time, mshr->first.reqs.front().instr_depend_on_me,
+      FORMAT_LOG(_name(node, NAME), _recv, _resp, "address:{", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet), "}", "[from]",
+                 champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
+                 _request_name(mshr->first.reqs.front()), mshr->first.pending_reqs.size(), mshr->first.pending_resps.size(), mshr->first.pending_ack,
+                 mshr->first.pending_ack_type, mshr->first.finalized),
+      mshr->first.reqs.front().coh_access_id.first);
   return true;
 }
 
@@ -587,6 +588,12 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
 
     const auto can_proceed = send_pending_reqs(mshr);
     if (!can_proceed) {
+      champsim::tracker::get_instance().insert_tracer_info(
+          current_time, mshr.first.reqs.front().instr_depend_on_me,
+          FORMAT_LOG(_name(node, NAME), "[pending-reqs]", "address:{", mshr.first.v_address, _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first), "}",
+                     "[from]", vic_way_idx, "vic_address:{", vic_way->first.v_address, _vaddress(vic_way->first, OFFSET_BITS), _paddress(vic_way->first), "}",
+                     vic_way->first.pending_replacement, _request_name(mshr.first.pending_reqs.front()), mshr.first.pending_reqs.size()),
+          mshr.first.reqs.front().coh_access_id.first);
       return false;
     }
     // mshr is finalized, vic_way is ready to be replaced, pending reqs are sent => can_proceed
@@ -655,6 +662,11 @@ inline bool CACHE::handle_fill<3>(mshr_entry& mshr)
   // no need to perform fill
   const auto can_proceed = send_pending_reqs(mshr);
   if (!can_proceed) {
+    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr.first.reqs.front().instr_depend_on_me,
+                                                         FORMAT_LOG(_name(node, NAME), "[pending-reqs]", "address:{", mshr.first.v_address,
+                                                                    _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first), "}", "[from]",
+                                                                    _request_name(mshr.first.pending_reqs.front()), mshr.first.pending_reqs.size()),
+                                                         mshr.first.reqs.front().coh_access_id.first);
     return false;
   }
   // mshr is finalized, vic_way is ready to be replaced, pending reqs are sent => can_proceed
