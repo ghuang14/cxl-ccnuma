@@ -532,7 +532,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     auto q_entry = std::find_if_not(std::begin(LQ), std::end(LQ), [](const auto& lq_entry) { return lq_entry.has_value(); });
     assert(q_entry != std::end(LQ));
     q_entry->emplace(smem, instr.instr_id, instr.ip, instr.asid); // add it to the load queue
-    time_stats.insert({instr.instr_id, current_time.time_since_epoch() / clock_period});
+    // time_stats.insert({instr.instr_id, current_time.time_since_epoch() / clock_period});
 
     // Check for forwarding
     auto sq_it = std::max_element(std::begin(SQ), std::end(SQ), [smem](const auto& lhs, const auto& rhs) {
@@ -558,7 +558,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
   for (auto& dmem : instr.destination_memory) {
     champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
                                                          FORMAT_LOG("cpu:", cpu, "dispatch_store: v_address:", dmem, "instr_id:", instr.instr_id));
-    champsim::tracker::get_instance().set_has_store(instr.instr_id);
+    champsim::tracker::get_instance().set_pending_store(instr.instr_id, true);
     SQ.emplace_back(dmem, instr.instr_id, instr.ip, instr.asid); // add it to the store queue
   }
 
@@ -649,6 +649,7 @@ bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
         ret.second);
     champsim::tracker::get_instance().update_pending_mem_access_count(data_packet.instr_depend_on_me, ret.second,
                                                                       champsim::channel_mapping::component_to_idx(cpu, "L1D"));
+    champsim::tracker::get_instance().set_pending_store(data_packet.instr_depend_on_me, false);
   }
   return ret.first;
 }

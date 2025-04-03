@@ -545,6 +545,14 @@ inline bool CACHE::try_hit<1>(const tag_lookup_type& handle_pkt, std::tuple<set_
 
     {
       // remove tracer for hit request
+      assert(!handle_pkt.req.instr_depend_on_me.empty());
+      champsim::tracker::get_instance().insert_tracer_info(
+          current_time, handle_pkt.instr_depend_on_me,
+          FORMAT_LOG(_name(node, NAME), "[hit]", "address:{", handle_pkt.v_address, _vaddress(handle_pkt, OFFSET_BITS), _paddress(handle_pkt), "}", "[from]",
+                     champsim::channel_mapping::idx_to_component(handle_pkt.from), _cache_state(way->second), _request_name(handle_pkt.req),
+                     handle_pkt.req.coh_access_id.first, handle_pkt.req.coh_access_id.second, handle_pkt.to, handle_pkt.instr_depend_on_me.size(),
+                     handle_pkt.instr_id),
+          handle_pkt.req.coh_access_id.first);
       champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first, handle_pkt.to);
     }
   }
