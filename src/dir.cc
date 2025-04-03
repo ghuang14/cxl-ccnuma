@@ -87,7 +87,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
           request_type fwd_pkt{mshr->first.reqs.front()};
           fwd_pkt.to_return = {&lower_level->returned};
           fwd_pkt.from = resp_pkt.to;
-          fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "DRAM");
+          fwd_pkt.to = champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DRAM");
           fwd_pkt.response_requested = true;
           fwd_pkt.type_ = request_state::MEMORY_WB;
           fwd_pkt.dirty = true;
@@ -312,6 +312,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
       assert(way != set_end);
       fwd_pkt.to = way->first.owner;
       to_allocate.first.pending_reqs.push_back(fwd_pkt);
+      to_allocate.first.pending_ack = 1;
       to_allocate.first.tofill_owner = std::numeric_limits<uint32_t>::max();
       to_allocate.first.tofill_sharers.clear();
       to_allocate.second.state_ = STATE::I;
@@ -352,12 +353,13 @@ inline bool CACHE::finish_packet<4>(const response_type& packet)
   LOG(_name(node, NAME), _recv, _resp, "[v_addr]", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet),
       champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
       _request_name(mshr->first.reqs.front()));
-  champsim::tracker::get_instance().insert_tracer_info(current_time, mshr->first.reqs.front().instr_depend_on_me,
-                                                       FORMAT_LOG(_name(node, NAME), _recv, _resp, "address:{", packet.v_address,
-                                                                  _vaddress(packet, OFFSET_BITS), _paddress(packet), "}", "[from]",
-                                                                  champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_),
-                                                                  _cache_state(mshr->second), _response_name(packet), _request_name(mshr->first.reqs.front())),
-                                                       mshr->first.reqs.front().coh_access_id.first);
+  champsim::tracker::get_instance().insert_tracer_info(
+      current_time, mshr->first.reqs.front().instr_depend_on_me,
+      FORMAT_LOG(_name(node, NAME), _recv, _resp, "address:{", packet.v_address, _vaddress(packet, OFFSET_BITS), _paddress(packet), "}", "[from]",
+                 champsim::channel_mapping::idx_to_component(packet.from), _cache_state(state_), _cache_state(mshr->second), _response_name(packet),
+                 _request_name(mshr->first.reqs.front()), mshr->first.pending_ack, mshr->first.finalized, mshr->first.replacement_idx,
+                 mshr->first.pending_ack_type, mshr->first.pending_resps.size(), mshr->first.pending_reqs.size()),
+      mshr->first.reqs.front().coh_access_id.first);
   return true;
 }
 
@@ -398,7 +400,9 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     }
     CHAMPSIM_ASSERT(vic_way->second.state_ == STATE::I && vic_way->first.pending_replacement == 3
                         && !(vic_mshr != std::end(MSHR) && vic_mshr->first.reqs.front().type_ == request_state::Replacement),
-                    "Error: another request to the victim cache line is on-going", vic_way->first.address, vic_way->first.pending_replacement);
+                    "Error: another request to the victim cache line is on-going", mshr.first.reqs.front().v_address, mshr.first.reqs.front().address,
+                    _vaddress(mshr.first.reqs.front(), OFFSET_BITS), vic_way->first.v_address, vic_way->first.address, _vaddress(vic_way->first, OFFSET_BITS),
+                    vic_way->first.dirty, vic_way->first.pending_replacement, _cache_state(vic_way->second), vic_mshr == std::end(MSHR) ? "True" : "False");
 
     const auto can_proceed = send_pending_reqs(mshr);
     if (!can_proceed) {
