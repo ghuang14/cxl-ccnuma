@@ -924,12 +924,6 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
   // decide if we should replace a cache line and initiate mshr entry and forward requests
   auto to_allocate = mshr_and_forward_packet<3>(handle_pkt, cur_state);
 
-  // see if we can proceed before actually deciding victim and sending packets
-  auto [can_proceed, dispatch_pkts] = dispatch_request(to_allocate.first.pending_reqs, false);
-  if (!can_proceed) {
-    return false;
-  }
-
   const auto should_replace = (way == set_end);
   auto vic_way = set_end;
   if (should_replace) {
@@ -1014,7 +1008,6 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
       champsim::tracker::get_instance().update_pending_mem_access_count(replacement_packet.instr_depend_on_me, replacement_packet.coh_access_id.first,
                                                                         replacement_packet.coh_access_id.second);
       to_allocate.first.pending_reqs.push_back(replacement_packet);
-      dispatch_pkts.push_back(3);
     }
   } else {
     // This is a coherence request that already occupies a cache line (e.g. GETX for S, Replacement for M)
@@ -1048,43 +1041,13 @@ inline bool CACHE::handle_miss<3>(const tag_lookup_type& handle_pkt, std::tuple<
     }
   }
 
-  bool success = true;
-  auto msg_type = std::begin(dispatch_pkts);
-  for (auto& mshr_pkt : to_allocate.first.pending_reqs) {
-    auto* channel = champsim::channel_mapping::idx_to_channel(mshr_pkt.from, mshr_pkt.to);
-    LOG(" ", _name(node, NAME), _send, _req, _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), champsim::channel_mapping::idx_to_component(mshr_pkt.from),
-        champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt));
-    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr_pkt.instr_depend_on_me,
-                                                         FORMAT_LOG(_name(node, NAME), _send, _req, "address:{", mshr_pkt.v_address,
-                                                                    _vaddress(mshr_pkt, OFFSET_BITS), _paddress(mshr_pkt), "}", "[from]",
-                                                                    champsim::channel_mapping::idx_to_component(mshr_pkt.from),
-                                                                    champsim::channel_mapping::idx_to_component(mshr_pkt.to), _request_name(mshr_pkt)),
-                                                         mshr_pkt.coh_access_id.first);
-    success = success
-              && (((*msg_type == 0) ? (channel->add_pq(mshr_pkt, current_time))
-                                    : ((*msg_type == 1) ? (channel->add_rq(mshr_pkt, current_time))
-                                                        : ((*msg_type == 2) ? (channel->add_wq(mshr_pkt, current_time))
-                                                                            : ((*msg_type == 3) ? (channel->add_coh_req(mshr_pkt, current_time)) : false)))));
-    msg_type++;
+  if (!to_allocate.first.finalized) {
+    // best effort to send packets
+    send_pending_resps(to_allocate);
+    send_pending_reqs(to_allocate);
+  } else {
+    // make sure to remove the mshr entry before sending packets
   }
-  to_allocate.first.pending_reqs.clear();
-
-  for (auto& fwd_resp : to_allocate.first.pending_resps) {
-    LOG(" ", _name(node, NAME), _send, _resp, _vaddress(fwd_resp.first, OFFSET_BITS), _paddress(fwd_resp.first),
-        champsim::channel_mapping::idx_to_component(fwd_resp.first.to), champsim::channel_mapping::idx_to_component(fwd_resp.first.from),
-        _response_name(fwd_resp.first));
-    champsim::tracker::get_instance().insert_tracer_info(
-        current_time, handle_pkt.instr_depend_on_me,
-        FORMAT_LOG(_name(node, NAME), _send, _resp, "address:{", fwd_resp.first.v_address, _vaddress(fwd_resp.first, OFFSET_BITS), _paddress(fwd_resp.first),
-                   "}", "[from]", champsim::channel_mapping::idx_to_component(fwd_resp.first.to),
-                   champsim::channel_mapping::idx_to_component(fwd_resp.first.from), _response_name(fwd_resp.first)),
-        handle_pkt.req.coh_access_id.first);
-    auto* channel = champsim::channel_mapping::idx_to_channel(fwd_resp.first.to, fwd_resp.first.from);
-    channel->add_returned(fwd_resp.first, current_time);
-  }
-  to_allocate.first.pending_resps.clear();
-
-  assert(success);
 
   // Allocate an MSHR
   assert(to_allocate.first.reqs.size() == 1);
