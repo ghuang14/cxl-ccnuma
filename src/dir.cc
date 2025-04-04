@@ -98,6 +98,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
           should_finalized = true;
         }
       } else {
+        assert(mshr->first.reqs.front().type_ == request_state::GETX || mshr->first.reqs.front().type_ == request_state::UPGRADE);
         ret_pkt.type_ = response_state::DATA;
         ret_pkt.dirty = mshr->first.tofill_dirty;
         mshr->first.pending_resps.emplace_back(ret_pkt, 0);
@@ -123,6 +124,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     assert(mshr->first.reqs.front().type_ == request_state::Replacement || mshr->first.reqs.front().type_ == request_state::PUTX
            || mshr->first.reqs.front().type_ == request_state::GETS);
     if (mshr->first.reqs.front().type_ == request_state::GETS) {
+      assert(mshr->first.tofill_sharers.size() > 1 && mshr->second.state_ == STATE::S);
       ret_pkt.type_ = response_state::DATA;
       ret_pkt.dirty = false;
       mshr->first.tofill_dirty = false;
@@ -225,6 +227,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
     }
     case request_state::Replacement: {
       assert(way != set_end && way->first.pending_replacement == 1);
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
       to_allocate.first.finalized = true;
       break;
     }
@@ -246,7 +249,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
     case request_state::UPGRADE: {
       fwd_pkt.type_ = request_state::INV;
       to_allocate.first.pending_ack = 0;
-      assert(way != set_end);
+      assert(way != set_end && !way->first.sharers.empty());
       for (auto sharer : way->first.sharers) {
         if (sharer == handle_pkt.from) {
           continue;
@@ -255,6 +258,18 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
         to_allocate.first.pending_reqs.push_back(fwd_pkt);
         to_allocate.first.pending_ack++;
       }
+
+      if (to_allocate.first.pending_ack == 0) {
+        response_type resp_pkt{fwd_pkt};
+        resp_pkt.from = handle_pkt.to;
+        resp_pkt.to = handle_pkt.from;
+        resp_pkt.type_ = response_state::DATA;
+        resp_pkt.dirty = false;
+        to_allocate.first.pending_resps.emplace_back(resp_pkt, 0);
+        to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+        to_allocate.first.finalized = true;
+      }
+
       to_allocate.first.tofill_owner = handle_pkt.from;
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_sharers.insert(handle_pkt.from);
@@ -270,6 +285,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
         to_allocate.first.pending_reqs.push_back(fwd_pkt);
         to_allocate.first.pending_ack++;
       }
+      assert(to_allocate.first.pending_ack > 0);
       to_allocate.first.tofill_owner = std::numeric_limits<uint32_t>::max();
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_dirty = false;
@@ -315,7 +331,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
     }
     case request_state::Replacement: {
       fwd_pkt.type_ = request_state::INV;
-      assert(way != set_end);
+      assert(way != set_end && way->first.sharers.size() == 1 && way->first.owner != std::numeric_limits<uint32_t>::max());
       fwd_pkt.to = way->first.owner;
       to_allocate.first.pending_reqs.push_back(fwd_pkt);
       to_allocate.first.pending_ack = 1;

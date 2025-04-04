@@ -38,29 +38,31 @@ void CACHE::mshr_and_forward_packet<1>(const CACHE::response_type& resp_pkt, std
 
   switch (resp_pkt.type_) {
   case response_state::DATA_EXCLUSIVE: {
-    if (mshr->second.state_ != STATE::M) {
-      CHAMPSIM_ASSERT(mshr->first.reqs.front().response_requested, "Error: wrong state for resp:", _cache_state(mshr->second),
-                      _request_name(mshr->first.reqs.front()));
-      ret_pkt.type_ = response_state::None;
-      mshr->first.pending_resps.emplace_back(ret_pkt, 0);
-      mshr->second.state_ = STATE::E;
-    }
+    assert(mshr->second.state_ != STATE::M);
+    CHAMPSIM_ASSERT(mshr->first.reqs.front().response_requested, "Error: wrong state for resp:", _cache_state(mshr->second),
+                    _request_name(mshr->first.reqs.front()));
+    ret_pkt.type_ = response_state::None;
+    mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+    mshr->second.state_ = STATE::E;
     mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
                                                   current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
     should_finalized = true;
     break;
   }
   case response_state::DATA: {
-    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
-                                                  current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
     if (mshr->first.reqs.front().type_ == request_type::WRITE) {
       mshr->second.state_ = STATE::M;
+      mshr->first.tofill_dirty = true;
     } else {
+      assert(mshr->first.reqs.front().response_requested
+             && (mshr->first.reqs.front().type_ == request_type::TRANSLATION || mshr->first.reqs.front().type_ == request_type::LOAD));
       ret_pkt.type_ = response_state::None;
-      assert(mshr->first.reqs.front().response_requested);
       mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+      mshr->first.tofill_dirty = false;
       mshr->second.state_ = STATE::S;
     }
+    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata},
+                                                  current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
     should_finalized = true;
     break;
   }
@@ -143,6 +145,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
     switch (handle_pkt.req.type_) {
     case request_state::Replacement: {
       assert(way != set_end && way->first.pending_replacement == 1);
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
       to_allocate.first.finalized = true;
       break;
     }
@@ -183,6 +186,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
       to_allocate.first.pending_reqs.push_back(fwd_pkt);
       to_allocate.second.state_ = STATE::I;
       to_allocate.first.tofill_dirty = false;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
       to_allocate.first.finalized = true;
       break;
     }
@@ -217,6 +221,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
       fwd_pkt.response_requested = false;
       to_allocate.first.pending_reqs.push_back(fwd_pkt);
       to_allocate.second.state_ = STATE::I;
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
       to_allocate.first.finalized = true;
       break;
     }
@@ -243,6 +248,7 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<1>(const CACHE::tag_lookup_type
       resp_pkt.to = handle_pkt.from;
       resp_pkt.type_ = response_state::DATA;
       resp_pkt.dirty = (state.state_ == STATE::M);
+      assert(way != set_end && ((state.state_ == STATE::M && way->first.dirty) || (state.state_ == STATE::E || state.state_ == STATE::S && !way->first.dirty)));
       to_allocate.second.state_ = handle_pkt.req.type_ == request_state::Fwd_GETX ? STATE::I : STATE::S;
       to_allocate.first.pending_resps.emplace_back(resp_pkt, 0);
       assert(to_allocate.first.reqs.front().response_requested);
