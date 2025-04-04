@@ -628,18 +628,18 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
       way->first.prefetch = false;
     }
 
+    // lock: update valid status if turn into invalid
+    if (way != set_end && way->second.state_ == STATE::I) {
+      auto& cache_view = get_cache_view();
+      cache_view.remove_valid(current_time, way->first.address, handle_pkt.to, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
+    }
+
     {
       // try_unlock if current req if finished
       auto& cache_view = get_cache_view();
       cache_view.tryunlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_,
                            handle_pkt.instr_depend_on_me);
       champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first, handle_pkt.to);
-    }
-
-    // lock: update valid status if turn into invalid
-    if (way != set_end && way->second.state_ == STATE::I) {
-      auto& cache_view = get_cache_view();
-      cache_view.remove_valid(current_time, way->first.address, handle_pkt.to, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
     }
   }
 

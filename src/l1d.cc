@@ -771,18 +771,18 @@ long CACHE::cache_operate<1>()
   const champsim::bandwidth::maximum_type bandwidth_from_tag_checks{champsim::to_underlying(MAX_TAG) * (long)(HIT_LATENCY / clock_period)
                                                                     - (long)std::size(inflight_tag_check)};
   champsim::bandwidth initiate_tag_bw{std::clamp(bandwidth_from_tag_checks, champsim::bandwidth::maximum_type{0}, MAX_TAG)};
-  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE / 16)), this](const auto& entry) {
+  auto can_translate = [avail = (std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE)), this](const auto& entry) {
     if (entry.type_ == request_state::Replacement) {
-      // FROM OTHER REQ TRIGGERED REPLACEMENT
+      // FROM OTHER REQ TRIGGERED REPLACEMENT 1MSHR
       return entry.arrival_event <= current_time;
     } else if (entry.type_ == request_state::TRANSLATION) {
-      // FROM PTW INITIATED FROM ANOTHER REQ
+      // FROM PTW INITIATED FROM ANOTHER REQ 2MSHR
       return entry.arrival_event <= current_time;
     } else if (entry.type_ == request_state::INV || entry.type_ == request_state::Fwd_GETS || entry.type_ == request_state::Fwd_GETX) {
-      // FROM LOWER LEVEL (OTHER CORE REQ or REPLACEMENT TRIGGERED INV)
+      // FROM LOWER LEVEL (OTHER CORE REQ or REPLACEMENT TRIGGERED INV) 1MSHR
       return entry.arrival_event <= current_time;
     } else {
-      // FROM CPU LOAD/STORE
+      // FROM CPU LOAD/STORE 2MSHR+1TRANS
       return entry.arrival_event <= current_time && (avail || entry.is_translated);
     }
   };
