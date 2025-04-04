@@ -1,5 +1,5 @@
 {
-    "executable_name": "champsim-test-monitor",
+    "executable_name": "champsim-test-chaos",
     "block_size": 64,
     "page_size": 4096,
     "heartbeat_frequency": 1000000,
@@ -8,10 +8,10 @@
     "ooo_cpu": [
         {
             "frequency": 4000,
-            "ifetch_buffer_size":64,
-            "decode_buffer_size":32,
-            "dispatch_buffer_size":32,
-            "register_file_size":128,
+            "ifetch_buffer_size": 64,
+            "decode_buffer_size": 32,
+            "dispatch_buffer_size": 32,
+            "register_file_size": 128,
             "rob_size": 352,
             "lq_size": 128,
             "sq_size": 72,
@@ -32,16 +32,14 @@
             "btb": "basic_btb"
         }
     ],
-
     "DIB": {
         "window_size": 16,
         "sets": 32,
         "ways": 8
     },
-    
     "ITLB": {
         "sets": 128,
-        "ways": 32,
+        "ways": 8,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -51,10 +49,9 @@
         "max_fill": 10240,
         "prefetch_as_load": false
     },
-
     "DTLB": {
         "sets": 128,
-        "ways": 32,
+        "ways": 8,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -64,7 +61,6 @@
         "max_fill": 10240,
         "prefetch_as_load": false
     },
-
     "STLB": {
         "sets": 128,
         "ways": 12,
@@ -77,22 +73,20 @@
         "max_fill": 10240,
         "prefetch_as_load": false
     },
-
-	"PTW": {
-		"pscl5_set": 1,
-		"pscl5_way": 2,
-		"pscl4_set": 1,
-		"pscl4_way": 4,
-		"pscl3_set": 2,
-		"pscl3_way": 4,
-		"pscl2_set": 4,
-		"pscl2_way": 8,
-		"rq_size": 1,
-		"mshr_size": 32,
-		"max_read": 2,
-		"max_write": 2
-	},
-
+    "PTW": {
+        "pscl5_set": 1,
+        "pscl5_way": 2,
+        "pscl4_set": 1,
+        "pscl4_way": 4,
+        "pscl3_set": 2,
+        "pscl3_way": 4,
+        "pscl2_set": 4,
+        "pscl2_way": 8,
+        "rq_size": 1,
+        "mshr_size": 32,
+        "max_read": 2,
+        "max_write": 2
+    },
     "L1I": {
         "sets": 128,
         "ways": 8,
@@ -108,7 +102,6 @@
         "prefetch_activate": "LOAD,PREFETCH",
         "prefetcher": "no"
     },
-
     "L1D": {
         "sets": 128,
         "ways": 8,
@@ -124,7 +117,6 @@
         "prefetch_activate": "LOAD,PREFETCH",
         "prefetcher": "no"
     },
-
     "L2C": {
         "sets": 1024,
         "ways": 8,
@@ -140,10 +132,9 @@
         "prefetch_activate": "LOAD,PREFETCH",
         "prefetcher": "no"
     },
-
     "LLC": {
         "frequency": 4000,
-        "sets": 4096,
+        "sets": 512,
         "ways": 11,
         "rq_size": 1,
         "wq_size": 1,
@@ -158,19 +149,16 @@
         "prefetcher": "no",
         "replacement": "lru"
     },
-
     "RC": {
         "rq_size": 2,
         "wq_size": 2,
         "pq_size": 0,
         "mshr_size": 10240
     },
-
-
     "DIR": {
         "frequency": 4000,
-        "sets": 32768,
-        "ways": 12,
+        "sets": 1024,
+        "ways": 11,
         "rq_size": 1,
         "wq_size": 1,
         "pq_size": 0,
@@ -183,7 +171,6 @@
         "prefetcher": "no",
         "replacement": "lru"
     },
-
     "dram": {
         "data_rate": 4800,
         "channels": 2,
@@ -195,14 +182,13 @@
         "channel_width": 8,
         "wq_size": 64,
         "rq_size": 64,
-        "tCAS":  2,
+        "tCAS": 2,
         "tRCD": 2,
         "tRP": 2,
         "tRAS": 2,
         "refresh_period": 32,
         "refreshes_per_period": 8192
     },
-
     "virtual_memory": {
         "pte_page_size": 4096,
         "num_levels": 5,

@@ -12,7 +12,9 @@
 #include "champsim.h"
 #include "channel.h"
 #include "channel_mapping.h"
+#include "chrono.h"
 #include "macro.hpp"
+#include "trace_tracker.h"
 
 #ifdef CHAMPSIM_MODULE
 #define SET_ASIDE_CHAMPSIM_MODULE
@@ -97,7 +99,8 @@ public:
   std::unordered_map<uint64_t, std::vector<uint32_t>>& get_phys_map() { return phys_map_; }
   std::unordered_map<uint64_t, std::vector<uint32_t>>& get_virt_map() { return virt_map_; }
 
-  bool add_valid(champsim::address cache_addr, uint32_t cache_id)
+  bool add_valid(const champsim::chrono::clock::time_point& current_time, champsim::address cache_addr, uint32_t cache_id, uint64_t mem_access_id_,
+                 const std::vector<uint64_t>& instr_deps)
   {
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto node_id = channel_mapping::idx_to_node_id(cache_id);
@@ -111,25 +114,35 @@ public:
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
     cache_map.at(addr).valid_count++;
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr_deps,
+                                                         FORMAT_LOG("add_valid: address:{", cache_addr,
+                                                                    cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[cache_level]",
+                                                                    cache_level, "[node]", node_id, "[mem-id]", mem_access_id_),
+                                                         mem_access_id_);
     LOG("add_valid", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id);
     return true;
   }
-  bool add_lock(uint32_t cache_id, champsim::address cache_addr, uint32_t init_cache_id_, uint64_t mem_access_id_)
+  bool add_lock(const champsim::chrono::clock::time_point& current_time, uint32_t cache_id, champsim::address cache_addr, uint32_t init_cache_id_,
+                uint64_t mem_access_id_, const std::vector<uint64_t>& instr_deps)
   {
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto node_id = channel_mapping::idx_to_node_id(cache_id);
     node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
     auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
     auto& cache_map = this->cache_locks_map_;
-    if (cache_map.find(addr) == cache_map.end()) {
-      cache_map.insert({addr, cache_locks()});
-    }
+    assert(cache_map.find(addr) != cache_map.end());
     cache_map.at(addr).mem_access_id[cache_level][node_id] = mem_access_id_;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = init_cache_id_;
     LOG("add_lock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, mem_access_id_);
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, instr_deps,
+        FORMAT_LOG("add_lock: address:{", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[cache_level]", cache_level,
+                   "[node]", node_id, "[mem-id]", mem_access_id_, "[dest-cache-id]", init_cache_id_, "[cur-cache-id]", cache_id),
+        mem_access_id_);
     return true;
   }
-  bool remove_valid(champsim::address cache_addr, uint32_t cache_id)
+  bool remove_valid(const champsim::chrono::clock::time_point& current_time, champsim::address cache_addr, uint32_t cache_id, uint64_t mem_access_id_,
+                    const std::vector<uint64_t>& instr_deps)
   {
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto node_id = channel_mapping::idx_to_node_id(cache_id);
@@ -141,6 +154,11 @@ public:
     }
 
     LOG("remove_valid", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id);
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, instr_deps,
+        FORMAT_LOG("remove_valid: address:{", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[cache_level]", cache_level,
+                   "[node]", node_id, "[mem-id]", mem_access_id_, "[cur-valid-count]", cache_map.at(addr).valid_count),
+        mem_access_id_);
     cache_map.at(addr).valid[cache_level][node_id] = false;
     cache_map.at(addr).mem_access_id[cache_level][node_id] = 0;
     cache_map.at(addr).init_cache_id[cache_level][node_id] = std::numeric_limits<uint32_t>::max();
@@ -150,7 +168,8 @@ public:
     }
     return true;
   }
-  bool tryunlock(uint32_t cache_id, champsim::address cache_addr, uint64_t mem_access_id, champsim::channel::request_type::request_state /*req_type*/)
+  bool tryunlock(const champsim::chrono::clock::time_point& current_time, uint32_t cache_id, champsim::address cache_addr, uint64_t mem_access_id,
+                 champsim::channel::request_type::request_state /*req_type*/, const std::vector<uint64_t>& instr_deps)
   {
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto& cache_map = this->cache_locks_map_;
@@ -160,9 +179,13 @@ public:
     auto& cache_meta = cache_map.at(addr);
 
     std::vector<std::pair<uint32_t, uint32_t>> valid_copies;
+    std::vector<std::pair<uint32_t, uint32_t>> valid_copies_all;
     for (auto level = 0; level < 3; level++) {
       auto end = level == 0 ? 1 : (level == 1 ? per_cluster_node_count_ : per_node_cpu_count_ * per_cluster_node_count_);
       for (uint32_t node_id = 0; node_id < end; node_id++) {
+        if (cache_meta.valid[level][node_id]) {
+          valid_copies_all.emplace_back(level, node_id);
+        }
         if (cache_meta.valid[level][node_id] && cache_meta.mem_access_id[level][node_id] == mem_access_id
             && cache_meta.init_cache_id[level][node_id] == cache_id) { // note: init_cache_id store the id that should be responsible for releasing the lock
           valid_copies.emplace_back(level, node_id);
@@ -178,8 +201,18 @@ public:
     for (auto valid : valid_copies) {
       valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
     }
+    std::string valid_str_all;
+    for (auto valid : valid_copies_all) {
+      valid_str_all += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
+    }
+
     LOG("tryunlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", valid_copies[0].first, "[node]",
         valid_copies[0].second, mem_access_id, valid_str);
+    champsim::tracker::get_instance().insert_tracer_info(
+        current_time, instr_deps,
+        FORMAT_LOG("tryunlock: address:{", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[mem-id]", mem_access_id,
+                   "[cur-valid-count]", cache_meta.valid_count, "[to-unlock]", valid_str, "[all-valid]", valid_str_all),
+        mem_access_id);
 
     for (auto cache : valid_copies) {
       cache_meta.mem_access_id[cache.first][cache.second] = 0;
@@ -188,10 +221,10 @@ public:
 
     return true;
   }
-  bool trylock(uint32_t cur_cache_id, uint32_t init_cache_id, champsim::address cache_addr, uint64_t mem_access_id_,
-               champsim::channel::request_type::request_state req_type)
+  bool trylock(const champsim::chrono::clock::time_point& current_time, uint32_t cur_cache_id, uint32_t init_cache_id, champsim::address cache_addr,
+               uint64_t mem_access_id_, champsim::channel::request_type::request_state req_type, const std::vector<uint64_t>& instr_deps)
   {
-    auto [can_lock, valid_copies] = canlock(cur_cache_id, cache_addr, req_type);
+    auto [can_lock, valid_copies] = canlock(current_time, cur_cache_id, cache_addr, req_type, mem_access_id_, instr_deps);
     if (!can_lock) {
       return false;
     }
@@ -209,10 +242,16 @@ public:
     }
     LOG("trylock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", valid_copies[0].first, "[node]",
         valid_copies[0].second, mem_access_id_, valid_str);
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr_deps,
+                                                         FORMAT_LOG("trylock: address:{", cache_addr,
+                                                                    cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[mem-id]",
+                                                                    mem_access_id_, "[cur-valid-count]", cache_meta.valid_count, "[to-lock]", valid_str),
+                                                         mem_access_id_);
     return true;
   }
 
-  bool ownlock(uint32_t cur_cache_id, champsim::address cache_addr, uint64_t mem_access_id)
+  bool ownlock(const champsim::chrono::clock::time_point& current_time, uint32_t cur_cache_id, champsim::address cache_addr, uint64_t mem_access_id,
+               const std::vector<uint64_t>& instr_deps)
   {
     // check if current req (ins_id) own this cache line (cache_id, cache_addr)
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
@@ -225,15 +264,22 @@ public:
     }
     LOG("ownlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, mem_access_id,
         cache_map.at(addr).mem_access_id[cache_level][node_id]);
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr_deps,
+                                                         FORMAT_LOG("ownlock[try]: address:{", cache_addr,
+                                                                    cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[cur-valid-count]",
+                                                                    cache_map.at(addr).valid_count, "[own-lock-cache]", cache_level, node_id, "[mem-id]",
+                                                                    mem_access_id, "[cur-mem-id]", cache_map.at(addr).mem_access_id[cache_level][node_id]),
+                                                         mem_access_id);
     return cache_map.at(addr).mem_access_id[cache_level][node_id] == mem_access_id;
   }
 
-  std::pair<bool, std::vector<std::pair<uint32_t, uint32_t>>> canlock(uint32_t cache_id, champsim::address cache_addr,
-                                                                      champsim::channel::request_type::request_state req_type)
+  std::pair<bool, std::vector<std::pair<uint32_t, uint32_t>>> canlock(const champsim::chrono::clock::time_point& current_time, uint32_t cache_id,
+                                                                      champsim::address cache_addr, champsim::channel::request_type::request_state req_type,
+                                                                      uint64_t mem_access_id_, const std::vector<uint64_t>& instr_deps)
   {
     auto addr = cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}).to<uint64_t>();
     auto node_id = channel_mapping::idx_to_node_id(cache_id);
-    node_id = node_id == std::numeric_limits<uint32_t>::max() ? 0 : node_id;
+    node_id = (node_id == std::numeric_limits<uint32_t>::max()) ? 0 : node_id;
     auto cache_level = channel_mapping::idx_to_cache_level(cache_id);
     std::vector<std::pair<uint32_t, uint32_t>> valid_copies;
 
@@ -372,6 +418,11 @@ public:
       valid_str += "[" + std::to_string(valid.first) + "," + std::to_string(valid.second) + "]";
     }
     LOG("canlock", cache_addr, cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "[cache_level]", cache_level, "[node]", node_id, valid_str);
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr_deps,
+                                                         FORMAT_LOG("canlock: address:{", cache_addr,
+                                                                    cache_addr.slice_upper(champsim::data::bits{LOG2_BLOCK_SIZE}), "}", "[mem-id]",
+                                                                    mem_access_id_, "[cur-valid-count]", cache_meta.valid_count, "[to-lock]", valid_str),
+                                                         mem_access_id_);
     return {true, valid_copies};
   }
 

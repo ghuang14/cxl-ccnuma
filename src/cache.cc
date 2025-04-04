@@ -315,7 +315,8 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
   // }
 
   if (hit) {
-    CHAMPSIM_ASSERT(handle_pkt.req.type_ != request_type::Replacement || way->second.state_ != STATE::I,
+    CHAMPSIM_ASSERT((handle_pkt.req.type_ == request_type::Replacement && way->first.pending_replacement == 1)
+                        || (handle_pkt.req.type_ != request_type::Replacement),
                     "Error: unexpected state w/ replacement request:", _cache_state(way->second), _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
                     _request_name(handle_pkt.req), way->first.pending_replacement);
   }
@@ -335,9 +336,12 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
   // check if we can lock cache state or current req has the lock
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
-    const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
+    const auto own = cache_view.ownlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
     if (!own) {
-      const auto canlock = cache_view.canlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.type_).first;
+      const auto canlock =
+          cache_view
+              .canlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.type_, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me)
+              .first;
       if (!canlock) {
         // someone else is holding the lock
         LOG("Warn: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),

@@ -29,8 +29,8 @@ fi
 
 if [ $config -eq 1 ]; then
     rm -rf _configuration.mk absolute.options .csconfig
-    ./config.sh multi_node.json &> output.log
+    ./config.sh proto/multi_node.json &> output.log
 else
-    ./config.sh multi_node.json
+    ./config.sh proto/multi_node.json
     make all -j$(nproc) &> output.log
 fi

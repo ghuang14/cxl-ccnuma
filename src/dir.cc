@@ -131,7 +131,6 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     } else if (mshr->first.reqs.front().type_ == request_state::PUTX) {
       should_finalized = true;
     } else if (mshr->first.reqs.front().type_ == request_state::Replacement) {
-      way->first.pending_replacement = 3;
       should_finalized = true;
     } else {
       LOG("Error: unexpected request type:", request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)));
@@ -174,8 +173,15 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
   }
 
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
-  auto way =
-      std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+  auto way = set_end;
+  if (handle_pkt.req.type_ != request_type::Replacement) {
+    way =
+        std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.second.state_ != STATE::I && matcher(x); });
+  } else {
+    assert(handle_pkt.req.repl_idx < std::distance(set_begin, set_end) && handle_pkt.req.repl_idx >= 0);
+    way = std::next(set_begin, handle_pkt.req.repl_idx);
+  }
+
   if (way != set_end) {
     to_allocate.first.tofill_owner = way->first.owner;
     to_allocate.first.tofill_sharers = way->first.sharers;
@@ -406,6 +412,12 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
 
     const auto can_proceed = send_pending_reqs(mshr);
     if (!can_proceed) {
+      champsim::tracker::get_instance().insert_tracer_info(
+          current_time, mshr.first.reqs.front().instr_depend_on_me,
+          FORMAT_LOG(_name(node, NAME), "[pending-reqs]", "address:{", mshr.first.v_address, _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first), "}",
+                     "[from]", vic_way_idx, "vic_address:{", vic_way->first.v_address, _vaddress(vic_way->first, OFFSET_BITS), _paddress(vic_way->first), "}",
+                     vic_way->first.pending_replacement, _request_name(mshr.first.pending_reqs.front()), mshr.first.pending_reqs.size()),
+          mshr.first.reqs.front().coh_access_id.first);
       return false;
     }
     // mshr is finalized, vic_way is ready to be replaced, pending reqs are sent => can_proceed
@@ -431,12 +443,14 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
       // update valid status and lock the newly valid cache using cur coh_access_id
       auto& cache_view = get_cache_view();
       if (mshr.second.state_ != STATE::I) {
-        cache_view.add_valid(mshr.first.reqs.front().address, mshr.first.reqs.front().to);
-        cache_view.add_lock(mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
-                            mshr.first.reqs.front().coh_access_id.first);
+        cache_view.add_valid(current_time, mshr.first.reqs.front().address, mshr.first.reqs.front().to, mshr.first.reqs.front().coh_access_id.first,
+                             mshr.first.instr_depend_on_me);
+        cache_view.add_lock(current_time, mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
+                            mshr.first.reqs.front().coh_access_id.first, mshr.first.instr_depend_on_me);
       }
       if (vic_way->second.state_ != STATE::I) {
-        cache_view.remove_valid(vic_way->first.address, mshr.first.reqs.front().to);
+        cache_view.remove_valid(current_time, vic_way->first.address, mshr.first.reqs.front().to, mshr.first.reqs.front().coh_access_id.first,
+                                mshr.first.instr_depend_on_me);
       }
     }
 
@@ -465,17 +479,21 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
       // try_unlock if current req if finished
       // Todo(gh14): may not need this in LLC since only replacement request will be triggered by non-L1 caches
       auto& cache_view = get_cache_view();
-      cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
-      champsim::tracker::get_instance().remove(mshr.first.reqs.front().instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first,
-                                               mshr.first.reqs.front().to);
+      cache_view.tryunlock(current_time, mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first,
+                           mshr.first.reqs.front().type_, mshr.first.instr_depend_on_me);
+      champsim::tracker::get_instance().remove(mshr.first.instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().to);
     }
-
     return true;
   }
 
   // no need to perform fill
   const auto can_proceed = send_pending_reqs(mshr);
   if (!can_proceed) {
+    champsim::tracker::get_instance().insert_tracer_info(current_time, mshr.first.reqs.front().instr_depend_on_me,
+                                                         FORMAT_LOG(_name(node, NAME), "[pending-reqs]", "address:{", mshr.first.v_address,
+                                                                    _vaddress(mshr.first, OFFSET_BITS), _paddress(mshr.first), "}", "[from]",
+                                                                    _request_name(mshr.first.pending_reqs.front()), mshr.first.pending_reqs.size()),
+                                                         mshr.first.reqs.front().coh_access_id.first);
     return false;
   }
   // mshr is finalized, vic_way is ready to be replaced, pending reqs are sent => can_proceed
@@ -491,12 +509,14 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     // update valid status and lock the newly valid cache using cur coh_access_id
     auto& cache_view = get_cache_view();
     if (mshr.second.state_ != STATE::I && way->second.state_ == STATE::I) {
-      cache_view.add_valid(mshr.first.reqs.front().address, mshr.first.reqs.front().to);
-      cache_view.add_lock(mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
-                          mshr.first.reqs.front().coh_access_id.first);
+      cache_view.add_valid(current_time, mshr.first.reqs.front().address, mshr.first.reqs.front().to, mshr.first.reqs.front().coh_access_id.first,
+                           mshr.first.instr_depend_on_me);
+      cache_view.add_lock(current_time, mshr.first.reqs.front().to, mshr.first.reqs.front().address, mshr.first.reqs.front().coh_access_id.second,
+                          mshr.first.reqs.front().coh_access_id.first, mshr.first.instr_depend_on_me);
     } else if ((mshr.second.state_ == STATE::I || mshr.first.reqs.front().type_ == request_state::Replacement) && way->second.state_ != STATE::I) {
       // remove valid status
-      cache_view.remove_valid(way->first.address, mshr.first.reqs.front().to);
+      cache_view.remove_valid(current_time, way->first.address, mshr.first.reqs.front().to, mshr.first.reqs.front().coh_access_id.first,
+                              mshr.first.instr_depend_on_me);
     }
   }
 
@@ -506,9 +526,6 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
   way->first.dirty = mshr.first.tofill_dirty;
 
   if (mshr.first.reqs.front().type_ == request_state::Replacement) {
-    LOG("Finish Replacement:", mshr.first.address.slice_upper(OFFSET_BITS), mshr.first.address,
-        cache_block_state_names.at(champsim::to_underlying(way->second.state_)), cache_block_state_names.at(champsim::to_underlying(way->second.state_)),
-        way->first.pending_replacement, mshr.first.reqs.size());
     way->first.pending_replacement = 3;
     way->second.state_ = STATE::I;
   }
@@ -527,12 +544,13 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
                  _paddress(mshr.first.reqs.front()), "}", "[from]", champsim::channel_mapping::idx_to_component(mshr.first.reqs.front().from),
                  _request_name(mshr.first.reqs.front()), _cache_state(mshr.second), _cache_state(way->second), way->first.pending_replacement),
       mshr.first.reqs.front().coh_access_id.first);
+
   {
     // try_unlock if current req if finished
     auto& cache_view = get_cache_view();
-    cache_view.tryunlock(mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().type_);
-    champsim::tracker::get_instance().remove(mshr.first.reqs.front().instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first,
-                                             mshr.first.reqs.front().to);
+    cache_view.tryunlock(current_time, mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first,
+                         mshr.first.reqs.front().type_, mshr.first.instr_depend_on_me);
+    champsim::tracker::get_instance().remove(mshr.first.instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().to);
   }
 
   return mshr.first.finalized;
@@ -558,10 +576,10 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
   {
     {
       auto& cache_view = get_cache_view();
-      const auto own = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first);
+      const auto own = cache_view.ownlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
       if (!own) {
-        auto locked = cache_view.trylock(handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.req.coh_access_id.first,
-                                         handle_pkt.req.type_);
+        auto locked = cache_view.trylock(current_time, handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address,
+                                         handle_pkt.req.coh_access_id.first, handle_pkt.req.type_, handle_pkt.instr_depend_on_me);
         CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
                         champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
                         _request_name(handle_pkt.req));
@@ -613,14 +631,15 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
     {
       // try_unlock if current req if finished
       auto& cache_view = get_cache_view();
-      cache_view.tryunlock(handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_);
+      cache_view.tryunlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_,
+                           handle_pkt.instr_depend_on_me);
       champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first, handle_pkt.to);
     }
 
     // lock: update valid status if turn into invalid
     if (way != set_end && way->second.state_ == STATE::I) {
       auto& cache_view = get_cache_view();
-      cache_view.remove_valid(way->first.address, handle_pkt.to);
+      cache_view.remove_valid(current_time, way->first.address, handle_pkt.to, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
     }
   }
 
@@ -657,6 +676,19 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
       // all cache lines in this set are in replacement state
       LOG("Warn: all cache lines in set are in replacement state:", handle_pkt.address.slice_upper(OFFSET_BITS), handle_pkt.address, retry);
       return false;
+    }
+  }
+
+  // can dispatch request, lock cache state if current cache state is not I and not locked
+  if (way != set_end && way->second.state_ != STATE::I) {
+    auto& cache_view = get_cache_view();
+    const auto own = cache_view.ownlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.instr_depend_on_me);
+    if (!own) {
+      auto locked = cache_view.trylock(current_time, handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.req.coh_access_id.first,
+                                       handle_pkt.req.type_, handle_pkt.instr_depend_on_me);
+      CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
+                      champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
+                      _request_name(handle_pkt.req));
     }
   }
 
@@ -729,11 +761,10 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
       {
         // try_unlock if current req if finished
         auto& cache_view = get_cache_view();
-        const auto unlock = cache_view.tryunlock(champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"), way->first.address,
-                                                 to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_);
+        cache_view.tryunlock(current_time, champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"), way->first.address,
+                             to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_, handle_pkt.instr_depend_on_me);
         champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first,
                                                  champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"));
-        assert(unlock);
       }
       return true;
     }

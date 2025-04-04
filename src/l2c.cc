@@ -611,7 +611,7 @@ inline bool CACHE::try_hit<2>(const tag_lookup_type& handle_pkt)
   }
   if (hit && !pending && !pending_replacement) {
     // see if current request own this cache state lock
-    const auto own = get_cache_view().ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.instr_id);
+    const auto own = get_cache_view().ownlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.instr_id, handle_pkt.instr_depend_on_me);
     if (!own) {
       // Todo(gh14): some upper requests might be able to direcctly return without modifying cache state
       return false;
@@ -842,12 +842,13 @@ inline bool CACHE::handle_miss<2>(const tag_lookup_type& handle_pkt)
   // can dispatch request, lock cache state if current cache state is not I and not locked
   if (way != set_end && way->second.state_ != STATE::I) {
     auto& cache_view = get_cache_view();
-    const auto owned = cache_view.ownlock(handle_pkt.to, handle_pkt.address, handle_pkt.instr_id);
+    const auto owned = cache_view.ownlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.instr_id, handle_pkt.instr_depend_on_me);
     if (!owned) {
       return false;
     }
 
-    const auto can_lock = cache_view.trylock(handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.instr_id, handle_pkt.req.type_);
+    const auto can_lock = cache_view.trylock(current_time, handle_pkt.to, handle_pkt.req.coh_access_id.second, handle_pkt.address, handle_pkt.instr_id,
+                                             handle_pkt.req.type_, handle_pkt.instr_depend_on_me);
     if (!can_lock) {
       return false;
     }
