@@ -328,8 +328,15 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
                             : false;
 
   if ((hit && redirect) || !hit) {
-    if (MSHR.size() == MSHR_SIZE) {
-      return {MSHR_FULL, {way, set_begin, set_end}};
+    if (handle_pkt.req.type_ == request_state::Replacement) {
+      if (MSHR.size() == MSHR_SIZE * 2) {
+        return {MSHR_FULL, {way, set_begin, set_end}};
+      }
+    } else {
+      if (MSHR.size() - mshr_replacement_count >= MSHR_SIZE) {
+        // at most MSHR_SIZE pending non-replacement requests
+        return {MSHR_FULL, {way, set_begin, set_end}};
+      }
     }
   }
 
@@ -412,6 +419,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
         retval.to_return = req->to_return;
         coherence_stash.emplace_back(std::move(retval));
       }
+      assert(fill_mshr.first.reqs.front().type_ != request_state::Replacement);
       return true;
     }
     return false;
@@ -422,6 +430,7 @@ bool CACHE::handle_fill(const mshr_entry& fill_mshr)
     auto way = get_way(fill_mshr.first.address);
     assert(way.has_value());
     way.value()->first.pending_replacement = 4;
+    mshr_replacement_count--;
   }
   return fill_mshr.first.finalized;
 }
@@ -538,7 +547,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   // check mshr
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
-  bool mshr_full = (MSHR.size() == MSHR_SIZE);
+  bool mshr_full = (MSHR.size() == MSHR_SIZE * 2 && is_replacement) || (MSHR.size() - mshr_replacement_count >= MSHR_SIZE && !is_replacement);
   auto [to_allocate, mshr_pkt] = mshr_and_forward_packet(handle_pkt);
 
   if (mshr != MSHR.end()) // miss already inflight
@@ -628,6 +637,9 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       assert(success);
     }
     MSHR.emplace_back(std::move(to_allocate));
+    if (is_replacement) {
+      mshr_replacement_count++;
+    }
   }
 
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});

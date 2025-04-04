@@ -409,6 +409,9 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
                                                mshr.first.reqs.front().to);
     }
 
+    if (mshr.first.reqs.front().type_ == request_state::Replacement) {
+      mshr_replacement_count--;
+    }
     return true;
   }
 
@@ -448,6 +451,7 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
   if (mshr.first.reqs.front().type_ == request_state::Replacement) {
     way->first.pending_replacement = 3;
     way->second.state_ = STATE::I;
+    mshr_replacement_count--;
   }
 
   // recycle all other pending reqs
@@ -723,6 +727,9 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
   // Allocate an MSHR
   assert(to_allocate.first.reqs.size() == 1);
   MSHR.emplace_back(to_allocate);
+  if (to_allocate.first.reqs.front().type_ == request_state::Replacement) {
+    mshr_replacement_count++;
+  }
 
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});
   return true;
