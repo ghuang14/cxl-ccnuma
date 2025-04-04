@@ -328,8 +328,8 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
                             : false;
 
   if ((hit && redirect) || !hit) {
-    if (handle_pkt.req.type_ == request_state::Replacement) {
-      if (MSHR.size() == MSHR_SIZE * 2) {
+    if (handle_pkt.req.type_ == request_state::Replacement || handle_pkt.req.type_ == request_state::PUTX || handle_pkt.req.type_ == request_state::INV) {
+      if (MSHR.size() == MSHR_SIZE * 4) {
         return {MSHR_FULL, {way, set_begin, set_end}};
       }
     } else {

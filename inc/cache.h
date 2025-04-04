@@ -255,6 +255,7 @@ public:
   stats_type sim_stats, roi_stats;
 
   std::deque<mshr_entry> MSHR;
+  int32_t mshr_replacement_count{0};
   std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
   static champsim::cache_view& get_cache_view();

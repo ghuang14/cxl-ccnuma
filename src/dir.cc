@@ -112,7 +112,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     mshr->first.tofill_dirty = false;
     mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
     const auto is_exclusive = way == set_end || (way != set_end && way->second.state_ == STATE::I);
-    ret_pkt.type_ = is_exclusive ? response_state::DATA_EXCLUSIVE : response_state::DATA;
+    ret_pkt.type_ = (is_exclusive && mshr->first.reqs.front().type_ == request_state::GETS) ? response_state::DATA_EXCLUSIVE : response_state::DATA;
     ret_pkt.dirty = false;
     mshr->first.pending_resps.emplace_back(ret_pkt, 0);
     should_finalized = true;
@@ -500,7 +500,8 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
       champsim::tracker::get_instance().remove(mshr.first.instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().to);
     }
 
-    if (mshr.first.reqs.front().type_ == request_state::Replacement) {
+    if (mshr.first.reqs.front().type_ == request_state::Replacement || mshr.first.reqs.front().type_ == request_state::INV
+        || mshr.first.reqs.front().type_ == request_state::PUTX) {
       mshr_replacement_count--;
     }
     return true;
@@ -548,6 +549,10 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
   if (mshr.first.reqs.front().type_ == request_state::Replacement) {
     way->first.pending_replacement = 3;
     way->second.state_ = STATE::I;
+  }
+
+  if (mshr.first.reqs.front().type_ == request_type::Replacement || mshr.first.reqs.front().type_ == request_type::INV
+      || mshr.first.reqs.front().type_ == request_type::PUTX) {
     mshr_replacement_count--;
   }
 
@@ -802,7 +807,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
   // Allocate an MSHR
   assert(to_allocate.first.reqs.size() == 1);
   MSHR.emplace_back(to_allocate);
-  if (to_allocate.first.reqs.front().type_ == request_state::Replacement) {
+  if (to_allocate.first.reqs.front().type_ == request_state::Replacement || to_allocate.first.reqs.front().type_ == request_state::INV
+      || to_allocate.first.reqs.front().type_ == request_state::PUTX) {
     mshr_replacement_count++;
   }
 

@@ -409,7 +409,8 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
                                                mshr.first.reqs.front().to);
     }
 
-    if (mshr.first.reqs.front().type_ == request_state::Replacement) {
+    if (mshr.first.reqs.front().type_ == request_state::Replacement || mshr.first.reqs.front().type_ == request_state::INV
+        || mshr.first.reqs.front().type_ == request_state::PUTX) {
       mshr_replacement_count--;
     }
     return true;
@@ -451,6 +452,10 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
   if (mshr.first.reqs.front().type_ == request_state::Replacement) {
     way->first.pending_replacement = 3;
     way->second.state_ = STATE::I;
+  }
+
+  if (mshr.first.reqs.front().type_ == request_type::Replacement || mshr.first.reqs.front().type_ == request_type::INV
+      || mshr.first.reqs.front().type_ == request_type::PUTX) {
     mshr_replacement_count--;
   }
 
@@ -727,7 +732,8 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
   // Allocate an MSHR
   assert(to_allocate.first.reqs.size() == 1);
   MSHR.emplace_back(to_allocate);
-  if (to_allocate.first.reqs.front().type_ == request_state::Replacement) {
+  if (to_allocate.first.reqs.front().type_ == request_state::Replacement || to_allocate.first.reqs.front().type_ == request_state::INV
+      || to_allocate.first.reqs.front().type_ == request_state::PUTX) {
     mshr_replacement_count++;
   }
 
