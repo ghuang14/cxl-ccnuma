@@ -51,8 +51,8 @@ private:
     int32_t valid_count{0};
   };
 
-  uint32_t per_cluster_node_count_{2}; // Todo(gh14): init from config
-  uint32_t per_node_cpu_count_{2};
+  uint32_t per_cluster_node_count_{4};
+  uint32_t per_node_cpu_count_{4};
 
   std::unordered_map<uint64_t, cache_locks> cache_locks_map_;
 

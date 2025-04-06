@@ -10,9 +10,10 @@ fi
 
 simulation_instructions=250000000
 warmup=0
-cores=4
+cores=16
+nodes=4
 trace_file="champsim.trace"
-test_name="test-chaos"
+test_name="16c-mixed"
 output_file="${trace_file}_${cores}_${full_instructions}_${warmup}_${simulation_instructions}-${test_name}.log"
 
 # $ROOT_DIR/dev/build.sh
@@ -29,7 +30,8 @@ cmd=""
 if [ $full_instructions -eq 1 ]; then
     cmd+="$ROOT_DIR/bin/champsim-${test_name} --warmup-instructions ${warmup}"
     for (( core_id=1; core_id<=cores; core_id++ )); do
-        cmd+=" $TRACE_DIR/${trace_file}.${core_id}"
+        suffix=$(( (core_id - 1) % nodes + 1))
+        cmd+=" $TRACE_DIR/${trace_file}.${suffix}"
     done
     cmd+=" >> ${output_file} 2>&1"
     echo $cmd
@@ -37,7 +39,8 @@ if [ $full_instructions -eq 1 ]; then
 else
     cmd+="$ROOT_DIR/bin/champsim-${test_name} --warmup-instructions ${warmup} --simulation-instructions ${simulation_instructions}"
     for (( core_id=1; core_id<=cores; core_id++ )); do
-        cmd+=" $TRACE_DIR/${trace_file}.${core_id}"
+        suffix=$(( (core_id - 1) % nodes + 1))
+        cmd+=" $TRACE_DIR/${trace_file}.${suffix}"
     done
     cmd+=" >> ${output_file} 2>&1"
     echo $cmd
