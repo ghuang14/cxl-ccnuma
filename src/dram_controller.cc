@@ -178,12 +178,12 @@ long DRAM_CHANNEL::finish_dbus_request()
       response.to = pr.first;
       LOG(name(), node, "response:", response.address, response_state_names.at(champsim::to_underlying(response.type_)), response.from, response.to,
           champsim::channel_mapping::idx_to_component(response.from), champsim::channel_mapping::idx_to_component(response.to));
-      champsim::tracker::get_instance().insert_tracer_info(
-          current_time, active_request->pkt->value().instr_depend_on_me,
-          FORMAT_LOG(name(), _send, _resp, "address:{", response.v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(response),
-                     "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
-                     champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
-                     active_request->pkt->value().type_ == request_type::MEM_READ ? "READ" : "WRITE"));
+      // champsim::tracker::get_instance().insert_tracer_info(
+      //     current_time, active_request->pkt->value().instr_depend_on_me,
+      //     FORMAT_LOG(name(), _send, _resp, "address:{", response.v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}), _paddress(response),
+      //                "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
+      //                champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
+      //                active_request->pkt->value().type_ == request_type::MEM_READ ? "READ" : "WRITE"));
       if (response.type_ == response_type::MEMORY_DATA) {
         auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
         channel->add_returned(response, current_time);
