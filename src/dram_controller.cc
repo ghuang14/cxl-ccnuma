@@ -18,17 +18,13 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cfenv>
 #include <cmath>
 #include <fmt/core.h>
 
-#include "cache.h"
 #include "champsim.h"
 #include "channel.h"
 #include "channel_mapping.h"
 #include "deadlock.h"
-#include "instruction.h"
-#include "logger.hpp"
 #include "macro.hpp"
 #include "trace_tracker.h"
 #include "util/bit_enum.h"
@@ -145,14 +141,6 @@ long DRAM_CHANNEL::operate()
 
     for (auto& entry : WQ) {
       if (entry.has_value()) {
-        response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
-        for (auto pr : entry->prs) {
-          response.from = pr.second;
-          response.to = pr.first;
-          auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-          channel->add_returned(response, current_time);
-        }
-
         ++progress;
         entry.reset();
       }
@@ -196,8 +184,10 @@ long DRAM_CHANNEL::finish_dbus_request()
                      "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
                      champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
                      active_request->pkt->value().type_ == request_type::MEM_READ ? "READ" : "WRITE"));
-      auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
-      channel->add_returned(response, current_time);
+      if (response.type_ == response_type::MEMORY_DATA) {
+        auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
+        channel->add_returned(response, current_time);
+      }
     }
 
     active_request->valid = false;
@@ -598,11 +588,6 @@ DRAM_CHANNEL::request_type::request_type(const typename champsim::channel::reque
 
 bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel* /*unused*/)
 {
-  node = packet.cpu / 2;
-  for (auto& channel : channels) {
-    channel.node = node;
-  }
-
   auto& channel = channels[address_mapping.get_channel(packet.address)];
 
   if (auto rq_it = std::find_if_not(std::begin(channel.RQ), std::end(channel.RQ), [this](const auto& pkt) { return pkt.has_value(); });
@@ -622,10 +607,6 @@ bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::channel* /*
 
 bool MEMORY_CONTROLLER::add_wq(const request_type& packet)
 {
-  node = packet.cpu / 2;
-  for (auto& channel : channels) {
-    channel.node = node;
-  }
 
   auto& channel = channels[address_mapping.get_channel(packet.address)];
 

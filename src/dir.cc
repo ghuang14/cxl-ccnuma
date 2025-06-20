@@ -3,10 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
-#include <iomanip>
 #include <limits>
-#include <numeric>
-#include <optional>
 #include <fmt/core.h>
 
 #include "bandwidth.h"
@@ -15,14 +12,10 @@
 #include "channel.h"
 #include "channel_mapping.h"
 #include "chrono.h"
-#include "deadlock.h"
-#include "instruction.h"
-#include "logger.hpp"
 #include "macro.hpp"
 #include "trace_tracker.h"
 #include "util/algorithm.h"
 #include "util/bits.h"
-#include "util/span.h"
 #include "util/to_underlying.h"
 template <>
 void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std::deque<mshr_entry>::iterator mshr)
@@ -48,22 +41,28 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
                || mshr->first.reqs.front().type_ == request_state::UPGRADE));
     if (mshr->first.reqs.front().type_ == request_state::GETS) {
       if (mshr->first.tofill_dirty) {
+        // wb request
         request_type fwd_pkt{mshr->first.reqs.front()};
         fwd_pkt.to_return = {&lower_level->returned};
         fwd_pkt.from = resp_pkt.to;
         fwd_pkt.to = champsim::channel_mapping::component_to_idx(node, "DRAM");
-        fwd_pkt.response_requested = true;
+        // fwd_pkt.response_requested = true;
         fwd_pkt.type_ = request_state::MEMORY_WB;
         fwd_pkt.dirty = true;
-        mshr->first.tofill_dirty = false;
         mshr->first.pending_reqs.push_back(fwd_pkt);
       } else {
-        ret_pkt.type_ = response_state::DATA;
-        ret_pkt.dirty = false;
-        mshr->first.pending_resps.emplace_back(ret_pkt, 0);
-        mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
-        should_finalized = true;
+        // nop
       }
+      // data response
+      ret_pkt.type_ = response_state::DATA;
+      ret_pkt.dirty = false;
+      mshr->first.pending_resps.emplace_back(ret_pkt, 0);
+
+      // finalize mshr
+      mshr->first.tofill_dirty = false;
+      mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
+      assert(mshr->first.tofill_sharers.size() > 1 && mshr->second.state_ == STATE::S);
+      should_finalized = true;
     } else if (mshr->first.reqs.front().type_ == request_state::GETX || mshr->first.reqs.front().type_ == request_state::UPGRADE) {
       ret_pkt.type_ = response_state::DATA;
       ret_pkt.dirty = mshr->first.tofill_dirty;
@@ -88,15 +87,16 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
           fwd_pkt.to_return = {&lower_level->returned};
           fwd_pkt.from = resp_pkt.to;
           fwd_pkt.to = champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DRAM");
-          fwd_pkt.response_requested = true;
+          // fwd_pkt.response_requested = true;
           fwd_pkt.type_ = request_state::MEMORY_WB;
           fwd_pkt.dirty = true;
-          mshr->first.tofill_dirty = false;
           mshr->first.pending_reqs.push_back(fwd_pkt);
         } else {
-          mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
-          should_finalized = true;
+          // nop
         }
+        mshr->first.tofill_dirty = false;
+        mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
+        should_finalized = true;
       } else {
         assert(mshr->first.reqs.front().type_ == request_state::GETX || mshr->first.reqs.front().type_ == request_state::UPGRADE);
         ret_pkt.type_ = response_state::DATA;
@@ -119,24 +119,7 @@ void CACHE::mshr_and_forward_packet<4>(const CACHE::response_type& resp_pkt, std
     break;
   }
   case response_state::MEMORY_ACK: { // MEMORY_WB
-    mshr->first.tofill_dirty = false;
-    mshr->first.data_promise = champsim::waitable{mshr_type::returned_value{resp_pkt.data, resp_pkt.pf_metadata}, current_time};
-    assert(mshr->first.reqs.front().type_ == request_state::Replacement || mshr->first.reqs.front().type_ == request_state::PUTX
-           || mshr->first.reqs.front().type_ == request_state::GETS);
-    if (mshr->first.reqs.front().type_ == request_state::GETS) {
-      assert(mshr->first.tofill_sharers.size() > 1 && mshr->second.state_ == STATE::S);
-      ret_pkt.type_ = response_state::DATA;
-      ret_pkt.dirty = false;
-      mshr->first.tofill_dirty = false;
-      mshr->first.pending_resps.emplace_back(ret_pkt, 0);
-      should_finalized = true;
-    } else if (mshr->first.reqs.front().type_ == request_state::PUTX) {
-      should_finalized = true;
-    } else if (mshr->first.reqs.front().type_ == request_state::Replacement) {
-      should_finalized = true;
-    } else {
-      LOG("Error: unexpected request type:", request_state_names.at(champsim::to_underlying(mshr->first.reqs.front().type_)));
-    }
+    CHAMPSIM_ASSERT(false, "Error: MEMORY_ACK should not be received");
     break;
   }
   default:
@@ -315,18 +298,19 @@ CACHE::mshr_entry CACHE::mshr_and_forward_packet<4>(const CACHE::tag_lookup_type
       break;
     }
     case request_state::PUTX: {
-      fwd_pkt.type_ = request_state::MEMORY_WB;
+      if (handle_pkt.req.dirty) {
+        // wb request
+        fwd_pkt.type_ = request_state::MEMORY_WB;
+        fwd_pkt.dirty |= handle_pkt.req.dirty;
+        // fwd_pkt.response_requested = true;
+        to_allocate.first.pending_reqs.push_back(fwd_pkt);
+      }
+      to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
+      to_allocate.first.finalized = true;
       to_allocate.first.tofill_owner = std::numeric_limits<uint32_t>::max();
       to_allocate.first.tofill_sharers.clear();
       to_allocate.first.tofill_dirty = false;
       to_allocate.second.state_ = STATE::I;
-      fwd_pkt.dirty |= handle_pkt.req.dirty;
-      if (fwd_pkt.dirty) {
-        to_allocate.first.pending_reqs.push_back(fwd_pkt);
-      } else {
-        to_allocate.first.data_promise = champsim::waitable{mshr_type::returned_value{fwd_pkt.data, fwd_pkt.pf_metadata}, current_time};
-        to_allocate.first.finalized = true;
-      }
       break;
     }
     case request_state::Replacement: {
