@@ -12,6 +12,8 @@ std::mutex mtx;
 
 void thread_func(int thread_id)
 {
+  uint64_t dummyval = 0;
+  __asm__ __volatile__("xchg %%rbx, %%rbx;" ::"b"((uint64_t)(&dummyval)), "c"((uint64_t)0xEE));
   std::random_device rd;
   std::mt19937 gen(rd());
   std::uniform_int_distribution<int> index_dist(0, ARRAY_SIZE - 1);
@@ -25,6 +27,7 @@ void thread_func(int thread_id)
     int read_val = shared_array[idx]; // 读操作
     read_val = read_val + val;
   }
+  __asm__ __volatile__("xchg %%rbx, %%rbx;" ::"b"((uint64_t)(&dummyval)), "c"((uint64_t)0xFF));
 }
 
 int main()

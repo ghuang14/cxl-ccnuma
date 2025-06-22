@@ -61,6 +61,9 @@ KNOB<UINT64> KnobTraceInstructions(KNOB_MODE_WRITEONCE, "pintool", "t", "1000000
 
 KNOB<UINT64> KnobNumThreads(KNOB_MODE_WRITEONCE, "pintool", "n", "8", "Number of threads");
 
+const UINT64 MAX_THREADS = 128;
+BOOL inROI[MAX_THREADS];
+
 /* ===================================================================== */
 // Utilities
 /* ===================================================================== */
@@ -218,7 +221,8 @@ BOOL ShouldWrite(THREADID tid)
   if (tdata) {
     tdata->instrCount++;
     // std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
-    return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
+    // return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
+    return inROI[tid];
   }
   return FALSE;
 }
@@ -256,9 +260,33 @@ void WriteToSet(T* begin, T* end, UINT32 r)
 // Instrumentation callbacks
 /* ===================================================================== */
 
+static VOID pin_magic_inst(THREADID tid, ADDRINT value, ADDRINT field)
+{
+  switch (field) {
+  case 0xEE: // ROI START
+    inROI[tid] = true;
+    asm volatile("" : : : "memory");
+    std::cout << "ROI START (tid " << tid << ")" << std::endl;
+    break;
+  case 0xFF: // ROI END
+    inROI[tid] = false;
+    asm volatile("" : : : "memory");
+    std::cout << "ROI END (tid " << tid << ")" << std::endl;
+    break;
+  default:
+    break;
+  }
+  return;
+}
+
 // Is called for every instruction and instruments reads and writes
 VOID Instruction(INS ins, VOID* v)
 {
+  if (INS_IsXchg(ins) && INS_OperandReg(ins, 0) == REG_RBX && INS_OperandReg(ins, 1) == REG_RBX) {
+    // std::cout << "xchg rbx rbx found" << std::endl;
+    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)pin_magic_inst, IARG_THREAD_ID, IARG_REG_VALUE, REG_RBX, IARG_REG_VALUE, REG_RCX, IARG_END);
+  }
+
   INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)ResetCurrentInstruction, IARG_INST_PTR, IARG_THREAD_ID, IARG_END);
 
   if (INS_IsBranch(ins))
