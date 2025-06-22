@@ -5,7 +5,7 @@
 #include <vector>
 
 const int NUM_OPERATIONS = 10000;
-const int ARRAY_SIZE = 1000;
+const int ARRAY_SIZE = 1000000;
 
 std::vector<int> shared_array(ARRAY_SIZE, 0);
 std::mutex mtx;

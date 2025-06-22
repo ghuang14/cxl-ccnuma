@@ -25,16 +25,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <boost/unordered_map.hpp>
+#include <boost/unordered_set.hpp>
 #include <sys/resource.h>
 
 #include "../../inc/trace_instruction.h"
 #include "pin.H"
 
+using std::find;
+using std::string;
 using trace_instr_format_t = input_instr;
 struct ThreadData {
   std::ofstream* outfile;
   trace_instr_format_t curr_instr;
   UINT64 instrCount;
+  boost::unordered_set<ADDRINT> footprint_line_set;
+  boost::unordered_set<ADDRINT> footprint_page_set;
   ADDRINT stack_start;
   ADDRINT stack_end;
 };
@@ -46,6 +52,8 @@ struct ThreadData {
 UINT64 instrCount = 0;
 
 std::ofstream outfile;
+boost::unordered_map<ADDRINT, UINT64> global_footprint_line_set;
+boost::unordered_map<ADDRINT, UINT64> global_footprint_page_set;
 
 // trace_instr_format_t curr_instr;
 TLS_KEY tls_key;
@@ -132,6 +140,27 @@ VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
   PIN_SetThreadData(tls_key, tdata, PIN_ThreadId());
 }
 
+VOID merge_footprint_set(THREADID tid)
+{
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  if (tdata) {
+    for (auto line : tdata->footprint_line_set) {
+      if (global_footprint_line_set.find(line) == global_footprint_line_set.end()) {
+        global_footprint_line_set.insert(std::make_pair(line, 1));
+      } else {
+        global_footprint_line_set[line]++;
+      }
+    }
+    for (auto page : tdata->footprint_page_set) {
+      if (global_footprint_page_set.find(page) == global_footprint_page_set.end()) {
+        global_footprint_page_set.insert(std::make_pair(page, 1));
+      } else {
+        global_footprint_page_set[page]++;
+      }
+    }
+  }
+}
+
 VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
 {
   ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, threadid));
@@ -143,7 +172,9 @@ VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
       delete tdata->outfile;
       tdata->outfile = NULL;
     }
-    std::cout << "Thread " << threadid << " finished. Total instructions processed: " << tdata->instrCount << std::endl;
+    merge_footprint_set(threadid);
+    std::cout << "Thread " << threadid << " finished. Total instructions processed: " << tdata->instrCount
+              << " footprint line size: " << tdata->footprint_line_set.size() << " footprint page size: " << tdata->footprint_page_set.size() << std::endl;
     std::cout.flush();
     delete tdata;
     tdata = NULL;
@@ -158,8 +189,13 @@ void WriteToSourceMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
     unsigned long long int* end = tdata->curr_instr.source_memory + NUM_INSTR_SOURCES;
     auto set_end = std::find(begin, end, 0);
     auto found = std::find(begin, set_end, memEA);
-    if (found != end)
-      *found = memEA;
+    if (found == set_end && set_end != end) { // Not found and space available
+      *set_end = memEA;                       // Add to first available slot
+      ADDRINT cache_line_id = memEA / 64;
+      tdata->footprint_line_set.insert(cache_line_id);
+      ADDRINT page_id = memEA / 4096;
+      tdata->footprint_page_set.insert(page_id);
+    }
   }
 }
 
@@ -171,8 +207,13 @@ void WriteToDestinationMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
     unsigned long long int* end = tdata->curr_instr.destination_memory + NUM_INSTR_DESTINATIONS;
     auto set_end = std::find(begin, end, 0);
     auto found = std::find(begin, set_end, memEA);
-    if (found != end)
-      *found = memEA;
+    if (found == set_end && set_end != end) { // Not found and space available
+      *set_end = memEA;                       // Add to first available slot
+      ADDRINT cache_line_id = memEA / 64;
+      tdata->footprint_line_set.insert(cache_line_id);
+      ADDRINT page_id = memEA / 4096;
+      tdata->footprint_page_set.insert(page_id);
+    }
   }
 }
 
@@ -184,8 +225,9 @@ void WriteToSourceRegister(THREADID tid, UINT32 regNum)
     unsigned char* end = tdata->curr_instr.source_registers + NUM_INSTR_SOURCES;
     auto set_end = std::find(begin, end, 0);
     auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
-    if (found != end)
-      *found = static_cast<unsigned char>(regNum);
+    if (found == set_end && set_end != end) {        // Not found and space available
+      *set_end = static_cast<unsigned char>(regNum); // Add to first available slot
+    }
   }
 }
 
@@ -197,8 +239,9 @@ void WriteToDestinationRegister(THREADID tid, UINT32 regNum)
     unsigned char* end = tdata->curr_instr.destination_registers + NUM_INSTR_DESTINATIONS;
     auto set_end = std::find(begin, end, 0);
     auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
-    if (found != end)
-      *found = static_cast<unsigned char>(regNum);
+    if (found == set_end && set_end != end) {        // Not found and space available
+      *set_end = static_cast<unsigned char>(regNum); // Add to first available slot
+    }
   }
 }
 
@@ -325,7 +368,24 @@ VOID Instruction(INS ins, VOID* v)
  * @param[in]   v               value specified by the tool in the
  *                              PIN_AddFiniFunction function call
  */
-VOID Fini(INT32 code, VOID* v) { outfile.close(); }
+VOID Fini(INT32 code, VOID* v)
+{
+  UINT64 shared_line_count = 0;
+  UINT64 shared_page_count = 0;
+  for (auto line : global_footprint_line_set) {
+    if (line.second > 1) {
+      shared_line_count++;
+    }
+  }
+  for (auto page : global_footprint_page_set) {
+    if (page.second > 1) {
+      shared_page_count++;
+    }
+  }
+  std::cout << "Shared line count: " << shared_line_count * 64ul / 1024ul / 1024ul << " MB" << std::endl;
+  std::cout << "Shared page count: " << shared_page_count * 4096ul / 1024ul / 1024ul << " MB" << std::endl;
+  outfile.close();
+}
 
 /*!
  * The main procedure of the tool.
