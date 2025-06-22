@@ -4,7 +4,6 @@
 #include <thread>
 #include <vector>
 
-const int NUM_THREADS = 8;
 const int NUM_OPERATIONS = 10000;
 const int ARRAY_SIZE = 1000;
 
@@ -30,9 +29,23 @@ void thread_func(int thread_id)
 
 int main()
 {
+  cpu_set_t mask;
+  CPU_ZERO(&mask);
+  if (sched_getaffinity(0, sizeof(mask), &mask) == -1) {
+    perror("sched_getaffinity");
+    return 1;
+  }
+
+  int available_cores = 0;
+  for (int i = 0; i < CPU_SETSIZE; ++i) {
+    if (CPU_ISSET(i, &mask)) {
+      ++available_cores;
+    }
+  }
+  std::cout << "Number of threads: " << available_cores << std::endl;
   std::vector<std::thread> threads;
 
-  for (int i = 0; i < NUM_THREADS; ++i) {
+  for (int i = 0; i < available_cores; ++i) {
     threads.emplace_back(thread_func, i);
   }
 

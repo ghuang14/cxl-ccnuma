@@ -19,11 +19,13 @@
  *  and could serve as the starting point for developing your first PIN tool
  */
 
+#include <cstddef>
 #include <fstream>
 #include <iostream>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <sys/resource.h>
 
 #include "../../inc/trace_instruction.h"
 #include "pin.H"
@@ -33,6 +35,8 @@ struct ThreadData {
   std::ofstream* outfile;
   trace_instr_format_t curr_instr;
   UINT64 instrCount;
+  ADDRINT stack_start;
+  ADDRINT stack_end;
 };
 
 /* ================================================================== */
@@ -90,15 +94,44 @@ VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
     std::cerr << "Error: cannot open dump file " << ss.str() << " for thread " << threadid << std::endl;
     exit(1);
   }
+
+  // Get stack bounds using actual system stack size
+  ADDRINT stack_start = 0;
+  ADDRINT stack_end = 0;
+
+  if (ctxt != NULL) {
+    // Try to get stack information from the context
+    ADDRINT sp = PIN_GetContextReg(ctxt, REG_STACK_PTR);
+    if (sp != 0) {
+      // Get actual stack size from system
+      struct rlimit rlim;
+      if (getrlimit(RLIMIT_STACK, &rlim) == 0) {
+        ADDRINT actual_stack_size = rlim.rlim_cur;
+        std::cout << "Thread " << threadid << " actual stack size: " << actual_stack_size << " bytes" << std::endl;
+        stack_start = sp - actual_stack_size;
+        stack_end = sp;
+      } else {
+        // Fallback to default if getrlimit fails
+        const ADDRINT default_stack_size = 8 * 1024 * 1024; // 8MB
+        std::cout << "Thread " << threadid << " using default stack size: " << default_stack_size << " bytes" << std::endl;
+        stack_start = sp - default_stack_size;
+        stack_end = sp;
+      }
+    }
+  }
+
+  tdata->stack_start = stack_start;
+  tdata->stack_end = stack_end;
   tdata->instrCount = 0;
 
-  std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << std::endl;
+  std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << " stack start: " << (void*)(tdata->stack_start)
+            << " stack end: " << (void*)(tdata->stack_end) << std::endl;
   PIN_SetThreadData(tls_key, tdata, PIN_ThreadId());
 }
 
 VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key));
+  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, threadid));
   assert(tdata != NULL);
   if (tdata) {
     if (tdata->outfile) {
