@@ -19,6 +19,7 @@
  *  and could serve as the starting point for developing your first PIN tool
  */
 
+#include <cassert>
 #include <cstddef>
 #include <fstream>
 #include <iostream>
@@ -57,7 +58,9 @@ boost::unordered_map<ADDRINT, UINT64> global_footprint_line_set;
 boost::unordered_map<ADDRINT, UINT64> global_footprint_page_set;
 
 // trace_instr_format_t curr_instr;
-TLS_KEY tls_key;
+// TLS_KEY tls_key;
+const UINT64 MAX_THREADS = 128;
+ThreadData* thread_data[MAX_THREADS];
 
 /* ===================================================================== */
 // Command line switches
@@ -95,15 +98,15 @@ INT32 Usage()
 
 VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
 {
-  ThreadData* tdata = new ThreadData;
-  tdata->inROI = FALSE;
-  assert(tdata != NULL);
+  thread_data[threadid] = new ThreadData;
+  thread_data[threadid]->inROI = FALSE;
+  assert(thread_data[threadid] != NULL);
 
   // 构造文件名，如 "champsim.trace.3" 表示线程 3 的 dump 文件
   std::stringstream ss;
   ss << KnobOutputFile.Value() << "." << threadid;
-  tdata->outfile = new std::ofstream(ss.str().c_str(), std::ios::binary | std::ios::trunc);
-  if (!tdata->outfile->is_open()) {
+  thread_data[threadid]->outfile = new std::ofstream(ss.str().c_str(), std::ios::binary | std::ios::trunc);
+  if (!thread_data[threadid]->outfile->is_open()) {
     std::cerr << "Error: cannot open dump file " << ss.str() << " for thread " << threadid << std::endl;
     exit(1);
   }
@@ -133,18 +136,18 @@ VOID ThreadStart(THREADID threadid, CONTEXT* ctxt, INT32 flags, VOID* v)
     }
   }
 
-  tdata->stack_start = stack_start;
-  tdata->stack_end = stack_end;
-  tdata->instrCount = 0;
+  thread_data[threadid]->stack_start = stack_start;
+  thread_data[threadid]->stack_end = stack_end;
+  thread_data[threadid]->instrCount = 0;
 
-  std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << " stack start: " << (void*)(tdata->stack_start)
-            << " stack end: " << (void*)(tdata->stack_end) << std::endl;
-  PIN_SetThreadData(tls_key, tdata, PIN_ThreadId());
+  std::cout << "Thread " << threadid << " started. Dump file: " << ss.str() << " stack start: " << (void*)(thread_data[threadid]->stack_start)
+            << " stack end: " << (void*)(thread_data[threadid]->stack_end) << std::endl;
+  // PIN_SetThreadData(tls_key, thread_data[threadid], PIN_ThreadId());
 }
 
 VOID merge_footprint_set(THREADID tid)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  ThreadData* tdata = thread_data[tid];
   if (tdata) {
     for (auto line : tdata->footprint_line_set) {
       if (global_footprint_line_set.find(line) == global_footprint_line_set.end()) {
@@ -165,7 +168,7 @@ VOID merge_footprint_set(THREADID tid)
 
 VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, threadid));
+  ThreadData* tdata = thread_data[threadid];
   if (tdata) {
     if (tdata->outfile) {
       tdata->outfile->flush();
@@ -182,9 +185,130 @@ VOID ThreadFini(THREADID threadid, const CONTEXT* ctxt, INT32 code, VOID* v)
   }
 }
 
-void WriteToSourceMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
+/* ===================================================================== */
+// Analysis routines
+/* ===================================================================== */
+
+void ResetCurrentInstruction(VOID* ip, THREADID tid)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  ThreadData* tdata = thread_data[tid];
+  if (tdata && tdata->inROI) {
+    tdata->curr_instr = {};
+    tdata->curr_instr.ip = reinterpret_cast<unsigned long long>(ip);
+  }
+}
+
+BOOL ShouldWrite(THREADID tid)
+{
+  ThreadData* tdata = thread_data[tid];
+  if (!(tdata != NULL && tid < MAX_THREADS && tid >= 0)) {
+    std::cout << "pin_magic_inst: tdata is NULL or tid is out of range" << std::endl;
+    std::cout.flush();
+    exit(1);
+    return FALSE;
+  }
+  if (tdata && tdata->inROI) {
+    tdata->instrCount++;
+    // std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
+    // return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
+    return tdata->inROI;
+  }
+  return FALSE;
+}
+
+/* ===================================================================== */
+// Instrumentation callbacks
+/* ===================================================================== */
+
+static VOID pin_magic_inst(THREADID tid, ADDRINT value, ADDRINT field)
+{
+  ThreadData* tdata = thread_data[tid];
+  if (!(tdata != NULL && tid < MAX_THREADS && tid >= 0)) {
+    std::cout << "pin_magic_inst: tdata is NULL or tid is out of range" << std::endl;
+    std::cout.flush();
+    exit(1);
+    return;
+  }
+  switch (field) {
+  case 0xEE: // ROI START
+    tdata->inROI = true;
+    asm volatile("" : : : "memory");
+    std::cout << "ROI START (tid " << tid << ")" << std::endl;
+    std::cout.flush();
+    break;
+  case 0xFF: // ROI END
+    tdata->inROI = false;
+    asm volatile("" : : : "memory");
+    std::cout << "ROI END (tid " << tid << ")" << std::endl;
+    std::cout.flush();
+    break;
+  default:
+    break;
+  }
+  return;
+}
+
+void ProcessInstructionOperands(VOID* ip, THREADID tid, BOOL taken, BOOL is_branch)
+{
+  ThreadData* tdata = thread_data[tid];
+  if (!(tdata != NULL && tid < MAX_THREADS && tid >= 0)) {
+    std::cout << "pin_magic_inst: tdata is NULL or tid is out of range" << std::endl;
+    std::cout.flush();
+    exit(1);
+    return;
+  }
+  // reset
+  tdata->curr_instr = {};
+  tdata->curr_instr.ip = reinterpret_cast<unsigned long long>(ip);
+
+  // branch
+  if (is_branch) {
+    tdata->curr_instr.is_branch = 1;
+    tdata->curr_instr.branch_taken = taken;
+  }
+  // // regR
+  // UINT32* regReadsPtr = reinterpret_cast<UINT32*>(regReads);
+  // for (UINT32 i = 0; i < readRegCount; i++) {
+  //   UINT32 regNum = regReadsPtr[i];
+  //   unsigned char* begin = tdata->curr_instr.source_registers;
+  //   unsigned char* end = tdata->curr_instr.source_registers + NUM_INSTR_SOURCES;
+  //   auto set_end = std::find(begin, end, 0);
+  //   auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
+  //   if (found == set_end && set_end != end) {        // Not found and space available
+  //     *set_end = static_cast<unsigned char>(regNum); // Add to first available slot
+  //   }
+  // }
+
+  // // regW
+  // UINT32* regWritesPtr = reinterpret_cast<UINT32*>(regWrites);
+  // for (UINT32 i = 0; i < writeRegCount; i++) {
+  //   UINT32 regNum = regWritesPtr[i];
+  //   unsigned char* begin = tdata->curr_instr.destination_registers;
+  //   unsigned char* end = tdata->curr_instr.destination_registers + NUM_INSTR_DESTINATIONS;
+  //   auto set_end = std::find(begin, end, 0);
+  //   auto found = std::find(begin, set_end, static_cast<unsigned char>(regNum));
+  //   if (found == set_end && set_end != end) {        // Not found and space available
+  //     *set_end = static_cast<unsigned char>(regNum); // Add to first available slot
+  //   }
+  // }
+
+  // write
+  char buf[sizeof(trace_instr_format_t)];
+  std::memcpy(buf, &tdata->curr_instr, sizeof(trace_instr_format_t));
+  // std::cout << "Thread " << tid << " writing instruction to file" << buf[1] << std::endl;
+  // std::cout.flush();
+  if (!tdata->outfile) {
+    std::cout << "pin_magic_inst: tdata is NULL or tid is out of range" << std::endl;
+    std::cout.flush();
+    exit(1);
+    return;
+  }
+  tdata->outfile->write(buf, sizeof(trace_instr_format_t));
+}
+
+VOID WriteToSourceMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
+{
+  ThreadData* tdata = thread_data[tid];
   if (tdata && tdata->inROI) {
     unsigned long long int* begin = tdata->curr_instr.source_memory;
     unsigned long long int* end = tdata->curr_instr.source_memory + NUM_INSTR_SOURCES;
@@ -200,9 +324,9 @@ void WriteToSourceMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
   }
 }
 
-void WriteToDestinationMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
+VOID WriteToDestinationMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  ThreadData* tdata = thread_data[tid];
   if (tdata && tdata->inROI) {
     unsigned long long int* begin = tdata->curr_instr.destination_memory;
     unsigned long long int* end = tdata->curr_instr.destination_memory + NUM_INSTR_DESTINATIONS;
@@ -218,9 +342,9 @@ void WriteToDestinationMemory(THREADID tid, UINT32 memOp, ADDRINT memEA)
   }
 }
 
-void WriteToSourceRegister(THREADID tid, UINT32 regNum)
+VOID WriteToSourceRegister(THREADID tid, UINT32 regNum)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  ThreadData* tdata = thread_data[tid];
   if (tdata && tdata->inROI) {
     unsigned char* begin = tdata->curr_instr.source_registers;
     unsigned char* end = tdata->curr_instr.source_registers + NUM_INSTR_SOURCES;
@@ -232,9 +356,9 @@ void WriteToSourceRegister(THREADID tid, UINT32 regNum)
   }
 }
 
-void WriteToDestinationRegister(THREADID tid, UINT32 regNum)
+VOID WriteToDestinationRegister(THREADID tid, UINT32 regNum)
 {
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
+  ThreadData* tdata = thread_data[tid];
   if (tdata && tdata->inROI) {
     unsigned char* begin = tdata->curr_instr.destination_registers;
     unsigned char* end = tdata->curr_instr.destination_registers + NUM_INSTR_DESTINATIONS;
@@ -246,89 +370,13 @@ void WriteToDestinationRegister(THREADID tid, UINT32 regNum)
   }
 }
 
-/* ===================================================================== */
-// Analysis routines
-/* ===================================================================== */
-
-void ResetCurrentInstruction(VOID* ip, THREADID tid)
-{
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
-  if (tdata && tdata->inROI) {
-    tdata->curr_instr = {};
-    tdata->curr_instr.ip = reinterpret_cast<unsigned long long>(ip);
-  }
-}
-
-BOOL ShouldWrite(THREADID tid)
-{
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
-  if (tdata) {
-    tdata->instrCount++;
-    // std::cout << "Thread " << tid << " instruction count: " << tdata->instrCount << std::endl;
-    // return (tdata->instrCount > KnobSkipInstructions.Value()) && (tdata->instrCount <= (KnobTraceInstructions.Value() + KnobSkipInstructions.Value()));
-    return tdata->inROI;
-  }
-  return FALSE;
-}
-
-void WriteCurrentInstruction(THREADID tid)
-{
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
-  if (tdata && tdata->outfile && tdata->inROI) {
-    char buf[sizeof(trace_instr_format_t)];
-    std::memcpy(buf, &tdata->curr_instr, sizeof(trace_instr_format_t));
-    // std::cout << "Thread " << tid << " writing instruction to file" << buf[1] << std::endl;
-    // std::cout.flush();
-    tdata->outfile->write(buf, sizeof(trace_instr_format_t));
-  }
-}
-
-void BranchOrNot(UINT32 taken, THREADID tid)
-{
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
-  if (tdata && tdata->inROI) {
-    tdata->curr_instr.is_branch = 1;
-    tdata->curr_instr.branch_taken = taken;
-  }
-}
-
-/* ===================================================================== */
-// Instrumentation callbacks
-/* ===================================================================== */
-
-static VOID pin_magic_inst(THREADID tid, ADDRINT value, ADDRINT field)
-{
-  ThreadData* tdata = static_cast<ThreadData*>(PIN_GetThreadData(tls_key, tid));
-  assert(tdata != NULL);
-  switch (field) {
-  case 0xEE: // ROI START
-    tdata->inROI = true;
-    asm volatile("" : : : "memory");
-    std::cout << "ROI START (tid " << tid << ")" << std::endl;
-    break;
-  case 0xFF: // ROI END
-    tdata->inROI = false;
-    asm volatile("" : : : "memory");
-    std::cout << "ROI END (tid " << tid << ")" << std::endl;
-    break;
-  default:
-    break;
-  }
-  return;
-}
-
 // Is called for every instruction and instruments reads and writes
 VOID Instruction(INS ins, VOID* v)
 {
   if (INS_IsXchg(ins) && INS_OperandReg(ins, 0) == REG_RBX && INS_OperandReg(ins, 1) == REG_RBX) {
     std::cout << "xchg rbx rbx found" << std::endl;
+    std::cout.flush();
     INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)pin_magic_inst, IARG_THREAD_ID, IARG_REG_VALUE, REG_RBX, IARG_REG_VALUE, REG_RCX, IARG_END);
-  }
-
-  INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)ResetCurrentInstruction, IARG_INST_PTR, IARG_THREAD_ID, IARG_END);
-
-  if (INS_IsBranch(ins)) {
-    INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)BranchOrNot, IARG_BRANCH_TAKEN, IARG_THREAD_ID, IARG_END);
   }
 
   UINT32 readRegCount = INS_MaxNumRRegs(ins);
@@ -355,7 +403,10 @@ VOID Instruction(INS ins, VOID* v)
     }
   }
 
-  INS_InsertCall(ins, IPOINT_BEFORE, (AFUNPTR)WriteCurrentInstruction, IARG_THREAD_ID, IARG_END);
+  BOOL is_branch = INS_IsBranch(ins);
+
+  INS_InsertIfCall(ins, IPOINT_BEFORE, (AFUNPTR)ShouldWrite, IARG_THREAD_ID, IARG_END);
+  INS_InsertThenCall(ins, IPOINT_BEFORE, (AFUNPTR)ProcessInstructionOperands, IARG_INST_PTR, IARG_THREAD_ID, IARG_BRANCH_TAKEN, IARG_BOOL, is_branch, IARG_END);
 }
 
 /*!
@@ -404,8 +455,8 @@ int main(int argc, char* argv[])
     exit(1);
   }
 
-  tls_key = PIN_CreateThreadDataKey(NULL);
-  assert(tls_key != -1);
+  // tls_key = PIN_CreateThreadDataKey(NULL);
+  // assert(tls_key != -1);
   // Register function to be called to instrument instructions
   INS_AddInstrumentFunction(Instruction, 0);
 
