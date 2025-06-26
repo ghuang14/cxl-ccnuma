@@ -55,6 +55,15 @@ private:
   uint32_t per_node_cpu_count_{4};
 
   std::unordered_map<uint64_t, cache_locks> cache_locks_map_;
+  // struct repl_dependency {
+  //   // uint64_t cache_id;
+  //   // uint64_t cache_addr;
+  //   uint64_t mem_access_id;
+  //   int locked{0};
+  // };
+  std::unordered_map<uint64_t /*mem_access_id*/, std::unordered_map<uint64_t /*repl_mem_access_id*/, int /*locked*/>>
+      repl_dependency_map_; // 0: not yet locked, 1: locked and handling, 2: finished and unlocked
+  std::unordered_map<uint64_t /*repl_mem_access_id*/, uint64_t /*mem_access_id*/> repl_dependency_map_replica_;
 
   std::unordered_map<uint64_t, std::vector<uint32_t>> phys_map_;
   std::unordered_map<uint64_t, std::vector<uint32_t>> virt_map_;
@@ -98,6 +107,57 @@ public:
 
   std::unordered_map<uint64_t, std::vector<uint32_t>>& get_phys_map() { return phys_map_; }
   std::unordered_map<uint64_t, std::vector<uint32_t>>& get_virt_map() { return virt_map_; }
+
+  // make sure that every victim request has called this function before locking the cache line
+  void update_repl_dependency(uint64_t mem_access_id, uint64_t repl_mem_access_id, int locked)
+  {
+    if (repl_dependency_map_.find(mem_access_id) == repl_dependency_map_.end()) {
+      repl_dependency_map_.insert({mem_access_id, {{repl_mem_access_id, locked}}});
+      CHAMPSIM_ASSERT(repl_dependency_map_replica_.find(repl_mem_access_id) == repl_dependency_map_replica_.end(), "Error: repl_mem_access_id already exists",
+                      repl_mem_access_id, mem_access_id);
+      repl_dependency_map_replica_.insert({repl_mem_access_id, mem_access_id});
+    } else {
+      if (repl_dependency_map_.at(mem_access_id).find(repl_mem_access_id) == repl_dependency_map_.at(mem_access_id).end()) {
+        repl_dependency_map_.at(mem_access_id).insert({repl_mem_access_id, locked});
+      } else {
+        repl_dependency_map_.at(mem_access_id).at(repl_mem_access_id) = locked;
+      }
+      CHAMPSIM_ASSERT(repl_dependency_map_replica_.find(repl_mem_access_id) != repl_dependency_map_replica_.end()
+                          && repl_dependency_map_replica_.at(repl_mem_access_id) == mem_access_id,
+                      "Error: repl_mem_access_id not found or not match", repl_mem_access_id, mem_access_id,
+                      repl_dependency_map_replica_.at(repl_mem_access_id));
+    }
+  }
+
+  uint64_t get_repl_dependency_mem_access_id(uint64_t repl_mem_access_id)
+  {
+    CHAMPSIM_ASSERT(repl_dependency_map_replica_.find(repl_mem_access_id) != repl_dependency_map_replica_.end(), "Error: repl_mem_access_id not found",
+                    repl_mem_access_id);
+    return repl_dependency_map_replica_.at(repl_mem_access_id);
+  }
+
+  bool check_repl_dependency(uint64_t mem_access_id)
+  {
+    if (repl_dependency_map_.find(mem_access_id) == repl_dependency_map_.end()) {
+      return true;
+    }
+    for (auto& [repl_mem_access_id, locked] : repl_dependency_map_.at(mem_access_id)) {
+      if (locked == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void remove_repl_dependency(uint64_t mem_access_id)
+  {
+    if (repl_dependency_map_.find(mem_access_id) != repl_dependency_map_.end()) {
+      for (auto& [repl_mem_access_id, locked] : repl_dependency_map_.at(mem_access_id)) {
+        repl_dependency_map_replica_.erase(repl_mem_access_id);
+      }
+      repl_dependency_map_.erase(mem_access_id);
+    }
+  }
 
   bool add_valid(const champsim::chrono::clock::time_point& current_time, champsim::address cache_addr, uint32_t cache_id, uint64_t mem_access_id_,
                  const std::vector<uint64_t>& instr_deps)

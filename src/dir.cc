@@ -561,6 +561,12 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     cache_view.tryunlock(current_time, mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first,
                          mshr.first.reqs.front().type_, mshr.first.instr_depend_on_me);
     champsim::tracker::get_instance().remove(mshr.first.instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().to);
+    if (mshr.first.reqs.front().type_ == request_state::PUTX
+        && mshr.first.reqs.front().coh_access_id.second == mshr.first.reqs.front().to) { // if repl finished
+      // update repl dependency
+      get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(mshr.first.reqs.front().coh_access_id.first),
+                                              mshr.first.reqs.front().coh_access_id.first, 2);
+    }
   }
 
   return mshr.first.finalized;
@@ -593,6 +599,11 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
         CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
                         champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
                         _request_name(handle_pkt.req));
+        if (handle_pkt.req.type_ == request_state::Replacement) {
+          // update repl dependency
+          get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first),
+                                                  handle_pkt.req.coh_access_id.first, 1);
+        }
       }
     }
 
@@ -699,6 +710,11 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
       CHAMPSIM_ASSERT(locked, "Error: cannot lock cache state", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
                       champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
                       _request_name(handle_pkt.req));
+      if (handle_pkt.req.type_ == request_state::Replacement) {
+        // update repl dependency
+        get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first),
+                                                handle_pkt.req.coh_access_id.first, 1);
+      }
     }
   }
 
@@ -748,6 +764,8 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
       champsim::tracker::get_instance().update_pending_mem_access_count(replacement_packet.instr_depend_on_me, replacement_packet.coh_access_id.first,
                                                                         replacement_packet.coh_access_id.second);
       to_allocate.first.pending_reqs.push_back(replacement_packet);
+      // update repl dependency
+      get_cache_view().update_repl_dependency(handle_pkt.req.coh_access_id.first, replacement_packet.coh_access_id.first, 0);
     }
   } else {
     // This is a coherence request that already occupies a cache line (e.g. GETX for S, Replacement for M)
@@ -775,6 +793,9 @@ inline bool CACHE::handle_miss<4>(const tag_lookup_type& handle_pkt, std::tuple<
                              to_allocate.first.reqs.front().coh_access_id.first, to_allocate.first.reqs.front().type_, handle_pkt.instr_depend_on_me);
         champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first,
                                                  champsim::channel_mapping::component_to_idx(std::numeric_limits<uint32_t>::max(), "DIR"));
+        // update repl dependency
+        get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(to_allocate.first.reqs.front().coh_access_id.first),
+                                                to_allocate.first.reqs.front().coh_access_id.first, 2);
       }
       return true;
     }
@@ -901,8 +922,8 @@ long CACHE::directory_operate()
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
   auto request_handler = [this](tag_lookup_type& x) {
-    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
-    static const std::array<std::string, 6> handle_type_names{"STALL", "HIT", "MISS", "MERGE", "MSHR_FULL", "NOTLOCK"};
+    enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5, REPL_NOTLOCK = 6 };
+    static const std::array<std::string, 7> handle_type_names{"STALL", "HIT", "MISS", "MERGE", "MSHR_FULL", "NOTLOCK", "REPL_NOTLOCK"};
     auto [handle_type, handled_meta] = proceed_request(x, 4);
     assert(x.instr_id == x.req.instr_id);
     champsim::tracker::get_instance().insert_tracer_info(current_time, x.instr_depend_on_me,
@@ -911,7 +932,7 @@ long CACHE::directory_operate()
                                                                     "handled_state:", handle_type_names.at(handle_type)),
                                                          x.req.coh_access_id.first);
     auto handled = true;
-    if (handle_type == STALL || handle_type == MERGE || handle_type == MSHR_FULL || handle_type == NOTLOCK) {
+    if (handle_type == STALL || handle_type == MERGE || handle_type == MSHR_FULL || handle_type == NOTLOCK || handle_type == REPL_NOTLOCK) {
       handled = false;
     } else if (handle_type == HIT) {
       handled = try_hit<4>(x, handled_meta);

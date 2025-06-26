@@ -3,10 +3,12 @@
 
 #include <bitset>
 #include <cassert>
+#include <chrono>
 #include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <sys/types.h>
 
 #include "champsim.h"
@@ -54,7 +56,7 @@ public:
     std::unordered_map<uint64_t, std::shared_ptr<mem_access_trace>> mem_access_traces;
 
     champsim::chrono::clock::time_point begin_time{};
-    std::vector<std::pair<champsim::chrono::clock::time_point, std::string>> trace_log;
+    std::vector<std::pair<std::pair<champsim::chrono::clock::time_point, std::chrono::time_point<std::chrono::steady_clock>>, std::string>> trace_log;
 
     explicit instr_trace(uint64_t instr_id_, champsim::chrono::clock::time_point current_time) : instr_id(instr_id_), begin_time(current_time) {}
     instr_trace(instr_trace&& other) = default;
@@ -71,7 +73,7 @@ public:
     instr_trace* pr_instr_trace{nullptr};
 
     champsim::chrono::clock::time_point begin_time{};
-    std::vector<std::pair<champsim::chrono::clock::time_point, std::string>> trace_log;
+    std::vector<std::pair<std::pair<champsim::chrono::clock::time_point, std::chrono::time_point<std::chrono::steady_clock>>, std::string>> trace_log;
     explicit mem_access_trace(uint64_t mem_access_id_, instr_trace* pr_instr_trace_, champsim::chrono::clock::time_point current_time)
         : mem_access_id(mem_access_id_), instr_id(pr_instr_trace_->instr_id), pr_instr_trace(pr_instr_trace_), begin_time(current_time)
     {
@@ -121,6 +123,8 @@ public:
         return false;
       }
 
+      // pending_mem_access is empty, and pending_store is 0, this instr is finalized
+
       auto trace_data = active_traces.at(instr_id);
       // instr_stash.insert({instr_id, std::move(trace_data)});
       active_traces.erase(instr_id);
@@ -166,13 +170,13 @@ public:
     }
     auto& instr_trace = active_traces.at(instr_id);
     if (coh_id == std::numeric_limits<uint64_t>::max()) {
-      instr_trace.trace_log.emplace_back(current_time, trace);
+      instr_trace.trace_log.emplace_back(std::pair{current_time, std::chrono::steady_clock::now()}, trace);
     } else {
       if (instr_trace.mem_access_traces.find(coh_id) == instr_trace.mem_access_traces.end()) {
         auto mem_access = std::make_shared<mem_access_trace>(coh_id, &instr_trace, current_time);
         instr_trace.mem_access_traces.insert({coh_id, mem_access});
       }
-      instr_trace.mem_access_traces.at(coh_id)->trace_log.emplace_back(current_time, trace);
+      instr_trace.mem_access_traces.at(coh_id)->trace_log.emplace_back(std::pair{current_time, std::chrono::steady_clock::now()}, trace);
     }
   }
 
@@ -220,7 +224,7 @@ public:
     long last_duration = 0;
     uint32_t repeat_count = 0;
     for (const auto& trace : tracer.trace_log) {
-      long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first - tracer.begin_time).count() * 4;
+      long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first.first - tracer.begin_time).count() * 4;
       uint64_t mem_id = std::numeric_limits<uint64_t>::max();
 
       if (trace.second != last_log) {
@@ -245,7 +249,7 @@ public:
                         std::string("instr_id: " + std::to_string(tracer.instr_id) + " dispatch_mem_access_id: " + std::to_string(mem_access.first)
                                     + " duration: " + std::to_string(mem_duration_cycle)));
       for (const auto& trace : mem_access.second->trace_log) {
-        long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first - tracer.begin_time).count() * 4;
+        long duration = std::chrono::duration_cast<champsim::chrono::nanoseconds>(trace.first.first - tracer.begin_time).count() * 4;
         uint64_t mem_id = mem_access.second->mem_access_id;
         if (trace.second != last_log) {
           if (repeat_count > 0) {
@@ -265,7 +269,12 @@ public:
       LOG_CERR_WOTIME(
           std::string("[time] " + std::to_string(std::get<0>(log)) + " [mem-id] " + std::to_string(std::get<1>(log)) + " [log] " + std::get<2>(log)));
     }
-    LOG_CERR_WOTIME("Deadlock Detected for instr_id:", tracer.instr_id, "duration:", duration_cycle, "finished.");
+    std::string pending_mem_access_str;
+    for (const auto& pending : tracer.pending_mem_access) {
+      pending_mem_access_str += std::to_string(pending.first) + ":" + std::to_string(pending.second) + " ";
+    }
+    LOG_CERR_WOTIME("Deadlock Detected for instr_id:", tracer.instr_id, "duration:", duration_cycle, "finished.", "pending count:", tracer.pending_store,
+                    tracer.pending_mem_access.size(), pending_mem_access_str);
   }
   static tracker& get_instance()
   {

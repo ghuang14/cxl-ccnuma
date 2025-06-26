@@ -275,7 +275,7 @@ void CACHE::send_pending_resps(CACHE::mshr_entry& mshr)
 std::tuple<uint32_t, std::tuple<CACHE::set_type::iterator, CACHE::set_type::iterator, CACHE::set_type::iterator>>
 CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
 {
-  enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5 };
+  enum proceed_type { STALL = 0, HIT = 1, MISS = 2, MERGE = 3, MSHR_FULL = 4, NOTLOCK = 5, REPL_NOTLOCK = 6 };
   // access cache
   auto mshr = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   const auto pending = mshr != MSHR.end();
@@ -356,6 +356,21 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
             _request_name(handle_pkt.req));
         return {NOTLOCK, {way, set_begin, set_end}};
       }
+    }
+  }
+
+  // check if we can lock current request (no matter hit or miss)
+  {
+    auto& cache_view = get_cache_view();
+    const auto repl_locked = cache_view.check_repl_dependency(handle_pkt.req.coh_access_id.first);
+    if (!repl_locked) {
+      LOG("Warn: prior pending-repl requests are not locked", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS),
+          champsim::channel_mapping::idx_to_component(handle_pkt.from), champsim::channel_mapping::idx_to_component(handle_pkt.to),
+          _request_name(handle_pkt.req));
+      return {REPL_NOTLOCK, {way, set_begin, set_end}};
+    } else {
+      // remove repl dependency && proceed
+      cache_view.remove_repl_dependency(handle_pkt.req.coh_access_id.first);
     }
   }
 
