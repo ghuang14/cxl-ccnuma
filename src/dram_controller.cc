@@ -499,12 +499,12 @@ void DRAM_CHANNEL::check_read_collision()
         for (auto pr : rq_it->value().prs) {
           response.from = pr.second;
           response.to = pr.first;
-          champsim::tracker::get_instance().insert_tracer_info(
-              current_time, rq_it->value().instr_depend_on_me,
-              FORMAT_LOG(name(), _send, _resp, "address:{", rq_it->value().v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}),
-                         _paddress(response), "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
-                         champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
-                         rq_it->value().type_ == request_type::MemReqType::MEM_READ ? "READ" : "WRITE"));
+          // champsim::tracker::get_instance().insert_tracer_info(
+          //     current_time, rq_it->value().instr_depend_on_me,
+          //     FORMAT_LOG(name(), _send, _resp, "address:{", rq_it->value().v_address, _vaddress(response, champsim::data::bits{LOG2_BLOCK_SIZE}),
+          //                _paddress(response), "}", "[from]", champsim::channel_mapping::idx_to_component(response.to), "[to]",
+          //                champsim::channel_mapping::idx_to_component(response.from), _response_name(response), "[for-req-type]",
+          //                rq_it->value().type_ == request_type::MemReqType::MEM_READ ? "READ" : "WRITE"));
           auto* channel = champsim::channel_mapping::idx_to_channel(response.to, response.from);
           channel->add_returned(response, current_time);
         }
