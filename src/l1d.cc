@@ -490,6 +490,11 @@ inline bool CACHE::handle_fill<1>(mshr_entry& mshr)
     if (mshr.first.reqs.front().type_ == request_state::PUTX
         && mshr.first.reqs.front().coh_access_id.second == mshr.first.reqs.front().to) { // if repl finished
       // update repl dependency
+      CHAMPSIM_ASSERT(
+          get_cache_view().get_repl_dependency_mem_access_id(mshr.first.reqs.front().coh_access_id.first) != std::numeric_limits<uint64_t>::max(),
+          "Error: repl_dependency_mem_access_id not found or not match", mshr.first.reqs.front().coh_access_id.first, _paddress(mshr.first.reqs.front()),
+          _vaddress(mshr.first.reqs.front(), OFFSET_BITS), champsim::channel_mapping::idx_to_component(mshr.first.reqs.front().from),
+          champsim::channel_mapping::idx_to_component(mshr.first.reqs.front().to), _request_name(mshr.first.reqs.front()), _cache_state(mshr.second));
       get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(mshr.first.reqs.front().coh_access_id.first),
                                               mshr.first.reqs.front().coh_access_id.first, 2);
     }
@@ -652,6 +657,10 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
                       _request_name(handle_pkt.req));
       if (handle_pkt.req.type_ == request_state::Replacement) {
         // update repl dependency
+        CHAMPSIM_ASSERT(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first) != std::numeric_limits<uint64_t>::max(),
+                        "Error: repl_dependency_mem_access_id not found or not match", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt),
+                        _vaddress(handle_pkt, OFFSET_BITS), champsim::channel_mapping::idx_to_component(handle_pkt.from),
+                        champsim::channel_mapping::idx_to_component(handle_pkt.to), _request_name(handle_pkt.req), _cache_state(way->second));
         get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first),
                                                 handle_pkt.req.coh_access_id.first, 1);
       }
@@ -737,6 +746,11 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
         champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first,
                                                  champsim::channel_mapping::component_to_idx(node, "LLC"));
         // update repl dependency
+        CHAMPSIM_ASSERT(get_cache_view().get_repl_dependency_mem_access_id(to_allocate.first.reqs.front().coh_access_id.first)
+                            != std::numeric_limits<uint64_t>::max(),
+                        "Error: repl_dependency_mem_access_id not found or not match", to_allocate.first.reqs.front().coh_access_id.first,
+                        _paddress(handle_pkt), _vaddress(handle_pkt, OFFSET_BITS), champsim::channel_mapping::idx_to_component(handle_pkt.from),
+                        champsim::channel_mapping::idx_to_component(handle_pkt.to), _request_name(to_allocate.first.reqs.front()), _cache_state(way->second));
         get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(to_allocate.first.reqs.front().coh_access_id.first),
                                                 to_allocate.first.reqs.front().coh_access_id.first, 2);
       }

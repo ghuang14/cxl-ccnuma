@@ -370,7 +370,7 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
       return {REPL_NOTLOCK, {way, set_begin, set_end}};
     } else {
       // remove repl dependency && proceed
-      cache_view.remove_repl_dependency(handle_pkt.req.coh_access_id.first);
+      // cache_view.remove_repl_dependency(handle_pkt.req.coh_access_id.first);
     }
   }
 
