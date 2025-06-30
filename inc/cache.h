@@ -255,7 +255,8 @@ public:
   stats_type sim_stats, roi_stats;
 
   std::deque<mshr_entry> MSHR;
-  int32_t mshr_replacement_count{0};
+  // int32_t mshr_replacement_count{0};      // note: might be able to use this to track replacement deadlock
+  int32_t mshr_lower_count{0};            // Fwd_GETS / Fwd_GETX / {PUTX/INV/Replacement}
   std::deque<mshr_entry> inflight_writes; // note: LFB in skylake, handle pending refill-needed requests
 
   static champsim::cache_view& get_cache_view();
