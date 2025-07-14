@@ -571,8 +571,7 @@ inline bool CACHE::handle_fill<4>(mshr_entry& mshr)
     cache_view.tryunlock(current_time, mshr.first.reqs.front().to, mshr.first.address, mshr.first.reqs.front().coh_access_id.first,
                          mshr.first.reqs.front().type_, mshr.first.instr_depend_on_me);
     champsim::tracker::get_instance().remove(mshr.first.instr_depend_on_me, mshr.first.reqs.front().coh_access_id.first, mshr.first.reqs.front().to);
-    if (mshr.first.reqs.front().type_ == request_state::PUTX
-        && mshr.first.reqs.front().coh_access_id.second == mshr.first.reqs.front().to) { // if repl finished
+    if (mshr.first.reqs.front().type_ == request_state::Replacement || mshr.first.reqs.front().type_ == request_state::PUTX) { // if repl finished
       // update repl dependency
       CHAMPSIM_ASSERT(
           get_cache_view().get_repl_dependency_mem_access_id(mshr.first.reqs.front().coh_access_id.first) != std::numeric_limits<uint64_t>::max(),
@@ -680,6 +679,15 @@ inline bool CACHE::try_hit<4>(const tag_lookup_type& handle_pkt, std::tuple<set_
       cache_view.tryunlock(current_time, handle_pkt.to, handle_pkt.address, handle_pkt.req.coh_access_id.first, handle_pkt.req.type_,
                            handle_pkt.instr_depend_on_me);
       champsim::tracker::get_instance().remove(handle_pkt.instr_depend_on_me, handle_pkt.req.coh_access_id.first, handle_pkt.to);
+      if (handle_pkt.req.type_ == request_state::PUTX) {
+        // update repl dependency
+        CHAMPSIM_ASSERT(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first) != std::numeric_limits<uint64_t>::max(),
+                        "Error: repl_dependency_mem_access_id not found or not match", handle_pkt.req.coh_access_id.first, _paddress(handle_pkt),
+                        _vaddress(handle_pkt, OFFSET_BITS), champsim::channel_mapping::idx_to_component(handle_pkt.from),
+                        champsim::channel_mapping::idx_to_component(handle_pkt.to), _request_name(handle_pkt.req));
+        get_cache_view().update_repl_dependency(get_cache_view().get_repl_dependency_mem_access_id(handle_pkt.req.coh_access_id.first),
+                                                handle_pkt.req.coh_access_id.first, 2);
+      }
     }
   }
 
