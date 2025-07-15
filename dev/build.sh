@@ -30,7 +30,21 @@ fi
 if [ $config -eq 1 ]; then
     rm -rf _configuration.mk absolute.options .csconfig
     ./config.sh proto/multi_node.json &> output.log
+    # if output.log contains "error", print the error
+    if cat output.log | grep error|wc -l > 0; then
+        echo "Error: config failed"
+        exit 1
+    else
+        echo "Config success"
+    fi
 else
     ./config.sh proto/multi_node.json
     make all -j$(nproc) &> output.log
+    # if output.log contains "error", print the error
+    if cat output.log | grep error|wc -l > 0; then
+        echo "Error: build failed"
+        exit 1
+    else
+        echo "Build success"
+    fi
 fi
