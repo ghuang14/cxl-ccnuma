@@ -329,7 +329,9 @@ CACHE::proceed_request(const tag_lookup_type& handle_pkt, int level)
 
   if ((hit && redirect) || !hit) {
     // note: relaxed mshr count: only make sure GETS/GETX from upper does not exceed mshr_size
-    if ((handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::GETX) && MSHR.size() - mshr_lower_count >= MSHR_SIZE) {
+    if ((handle_pkt.req.type_ == request_state::GETS || handle_pkt.req.type_ == request_state::LOAD || handle_pkt.req.type_ == request_state::TRANSLATION
+         || handle_pkt.req.type_ == request_state::GETX || handle_pkt.req.type_ == request_state::WRITE || handle_pkt.req.type_ == request_state::UPGRADE)
+        && MSHR.size() - mshr_lower_count >= MSHR_SIZE) {
       return {MSHR_FULL, {way, set_begin, set_end}};
     }
   }
