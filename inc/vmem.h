@@ -35,10 +35,11 @@ class VirtualMemory
 {
 private:
   std::map<champsim::page_number, champsim::page_number> vpage_to_ppage_map; // logical structure for the last level translation <vpage, ppage>
-  std::map<std::pair<uint32_t, champsim::address_slice<champsim::dynamic_extent>>, champsim::address>
-      page_table; // physical structure <cpu, level, vaddr, paddr>
+  std::map<std::tuple<uint32_t, uint32_t, champsim::address_slice<champsim::dynamic_extent>>, champsim::address>
+      page_table; // physical structure <cpu, level, vaddr, paddr> => <level, vaddr :: paddr>
   std::optional<uint64_t> randomization_seed;
-  MEMORY_CONTROLLER* dram;
+  MEMORY_CONTROLLER* dram;                   // CXL-DSM DRAM
+  std::vector<MEMORY_CONTROLLER*> dram_list; // each node has its own DRAM
 
 public:
   const champsim::chrono::clock::duration minor_fault_penalty;
@@ -47,17 +48,18 @@ public:
 
 private:
   std::deque<champsim::page_number> ppage_free_list;
-  champsim::page_number active_pte_page{};
-  champsim::address_slice<champsim::dynamic_extent> next_pte_page;
+  std::vector<std::deque<champsim::page_number>> ppage_local_free_lists;
+  std::vector<champsim::page_number> active_pte_pages;
+  std::vector<champsim::address_slice<champsim::dynamic_extent>> next_pte_pages;
 
   // champsim::page_number next_ppage;
   // champsim::page_number last_ppage;
 
-  [[nodiscard]] champsim::page_number ppage_front() const;
-  void ppage_pop();
+  [[nodiscard]] champsim::page_number ppage_front(uint32_t dram_id = -1) const;
+  void ppage_pop(uint32_t dram_id = -1);
 
-  void shuffle_pages();
-  void populate_pages();
+  void shuffle_pages(uint32_t dram_id = -1);
+  void populate_pages(uint32_t dram_id = -1);
 
 public:
   /**
@@ -95,7 +97,7 @@ public:
   /**
    * The count of unallocated physical pages.
    */
-  [[nodiscard]] std::size_t available_ppages() const;
+  [[nodiscard]] std::size_t available_ppages(uint32_t dram_id = -1) const;
 
   /**
    * Translate the given address from the virtual space to the physical space.
@@ -121,6 +123,10 @@ public:
   std::pair<champsim::address, champsim::chrono::clock::duration> get_pte_pa(uint32_t cpu_num, champsim::page_number vaddr, std::size_t level);
 
   void set_dram(MEMORY_CONTROLLER* dram_) { dram = dram_; }
+
+  int32_t get_allocation_node_id(uint32_t cpu_num) const; // allocation policy
+  int32_t get_belong_node_id(uint32_t cpu_num) const;     // belong to which node
+  void initialize_dram_list(const std::vector<std::reference_wrapper<MEMORY_CONTROLLER>>& dram_list_);
 };
 
 #endif

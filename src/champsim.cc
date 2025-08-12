@@ -329,7 +329,8 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     if (dram.get().name().find("cluster") != std::string::npos) {
       cluster_dram.emplace_back(dram);
     } else if (dram.get().name().find("node") != std::string::npos) {
-      uint32_t node_id = std::stoi(dram.get().name().substr(4, numnodes_len));
+      uint32_t node_id =
+          std::stoi(dram.get().name().substr(4, numnodes_len)); // Todo(gh14): cannot support more than 10 nodes: substr(4, dram.get().name().find("_") - 4));
       per_node_drams.emplace_back(dram, node_id);
     }
   }
@@ -340,6 +341,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   CHAMPSIM_ASSERT(cluster_llc.size() == 1, "Unexpected LLC component size", cluster_llc.front().get().NAME, cluster_llc.size());
 
   default_vmem->set_dram(&cluster_dram.front().get());
+  default_vmem->initialize_dram_list(env.dram_view());
 
   std::sort(std::begin(dtlbs), std::end(dtlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(itlbs), std::end(itlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
