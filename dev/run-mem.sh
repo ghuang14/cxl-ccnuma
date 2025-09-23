@@ -13,15 +13,15 @@ warmup=0
 cores=16
 nodes=4
 trace_file="champsim.trace"
-test_name="16c-mixed"
+test_name="16c-testpt"
 output_file="${trace_file}_${cores}_${full_instructions}_${warmup}_${simulation_instructions}-${test_name}.log"
 
 # $ROOT_DIR/dev/build.sh
-rm -rf $ROOT_DIR/dev/Log*
-cd $ROOT_DIR
-rm -rf _configuration.mk absolute.options .csconfig
-./config.sh proto/multi_node.json &> output.log
-make all -j$(nproc) &>> output.log
+# rm -rf $ROOT_DIR/dev/Log*
+# cd $ROOT_DIR
+# rm -rf _configuration.mk absolute.options .csconfig
+# ./config.sh proto/multi_node.json &> output.log
+# make all -j$(nproc) &>> output.log
 cd $ROOT_DIR/dev
 echo $(date) &> ${output_file}
 # cmd="valgrind --leak-check=full --log-file=valgrind.log "
