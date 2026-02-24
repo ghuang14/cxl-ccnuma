@@ -16,6 +16,8 @@
 
 #include "ooo_cpu.h"
 
+#include "dsm.h"
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -275,6 +277,10 @@ long O3_CPU::fetch_instruction()
 
 bool O3_CPU::do_fetch_instruction(std::deque<ooo_model_instr>::iterator begin, std::deque<ooo_model_instr>::iterator end)
 {
+  if (dsm != nullptr) {
+    return dsm->fetch(static_cast<int>(cpu), begin->ip.to<uint64_t>());
+  }
+
   CacheBus::request_type fetch_packet;
   fetch_packet.v_address = begin->ip;
   fetch_packet.instr_id = begin->instr_id;
@@ -449,6 +455,15 @@ long O3_CPU::schedule_instruction()
   champsim::bandwidth search_bw{SCHEDULER_SIZE};
   int progress{0};
   for (auto rob_it = std::begin(ROB); rob_it != std::end(ROB) && search_bw.has_remaining(); ++rob_it) {
+    // A scheduled instruction has its registers: the check below would read its renamed ones as architectural ones. Only with `--dsm`, so that other runs
+    // stay as they are.
+    if (dsm != nullptr && rob_it->scheduled) {
+      if (!rob_it->executed) {
+        search_bw.consume();
+      }
+      continue;
+    }
+
     // if there aren't enough physical registers available for the next instruction, stop scheduling
     unsigned long sources_to_allocate = std::count_if(rob_it->source_registers.begin(), rob_it->source_registers.end(),
                                                       [&alloc = std::as_const(reg_allocator)](auto srcreg) { return !alloc.isAllocated(srcreg); });
@@ -556,9 +571,11 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
 
   // store
   for (auto& dmem : instr.destination_memory) {
-    champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
-                                                         FORMAT_LOG("cpu:", cpu, "dispatch_store: v_address:", dmem, "instr_id:", instr.instr_id));
-    champsim::tracker::get_instance().set_pending_store(instr.instr_id, true);
+    if (dsm == nullptr) {
+      champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
+                                                           FORMAT_LOG("cpu:", cpu, "dispatch_store: v_address:", dmem, "instr_id:", instr.instr_id));
+      champsim::tracker::get_instance().set_pending_store(instr.instr_id, true);
+    }
     SQ.emplace_back(dmem, instr.instr_id, instr.ip, instr.asid); // add it to the store queue
   }
 
@@ -596,7 +613,9 @@ long O3_CPU::operate_lsq()
   for (auto& lq_entry : LQ) {
     if (load_bw.has_remaining() && lq_entry.has_value() && lq_entry->producer_id == std::numeric_limits<uint64_t>::max() && !lq_entry->fetch_issued
         && lq_entry->ready_time < current_time) {
-      auto success = execute_load(*lq_entry);
+      auto success = dsm != nullptr ? dsm->load(static_cast<int>(cpu), static_cast<uint32_t>(&lq_entry - std::data(LQ)), lq_entry->instr_id,
+                                                lq_entry->virtual_address.to<uint64_t>())
+                                    : execute_load(*lq_entry);
       if (success) {
         load_bw.consume();
         lq_entry->fetch_issued = true;
@@ -627,6 +646,10 @@ void O3_CPU::do_finish_store(const LSQ_ENTRY& sq_entry)
 
 bool O3_CPU::do_complete_store(const LSQ_ENTRY& sq_entry)
 {
+  if (dsm != nullptr) {
+    return dsm->store(static_cast<int>(cpu), sq_entry.virtual_address.to<uint64_t>());
+  }
+
   CacheBus::request_type data_packet;
   data_packet.v_address = sq_entry.virtual_address;
   data_packet.instr_id = sq_entry.instr_id;
@@ -691,10 +714,12 @@ void O3_CPU::do_complete_execution(ooo_model_instr& instr)
   }
 
   instr.completed = true;
-  champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
-                                                       FORMAT_LOG("cpu:", cpu, "complete_execution: instr_id:", instr.instr_id, instr.num_mem_ops(),
-                                                                  instr.completed_mem_ops, instr.destination_memory.size(), instr.source_memory.size(),
-                                                                  instr.completed));
+  if (dsm == nullptr) {
+    champsim::tracker::get_instance().insert_tracer_info(current_time, instr.instr_id,
+                                                         FORMAT_LOG("cpu:", cpu, "complete_execution: instr_id:", instr.instr_id, instr.num_mem_ops(),
+                                                                    instr.completed_mem_ops, instr.destination_memory.size(), instr.source_memory.size(),
+                                                                    instr.completed));
+  }
 
   if (instr.branch_mispredicted) {
     fetch_resume_time = current_time + BRANCH_MISPREDICT_PENALTY;
@@ -715,8 +740,43 @@ long O3_CPU::complete_inflight_instruction()
   return complete_bw.amount_consumed();
 }
 
+long O3_CPU::handle_dsm_return()
+{
+  long progress{0};
+  auto& code = dsm->ready_code(static_cast<int>(cpu));
+  for (auto line : code) {
+    for (auto& instr : IFETCH_BUFFER) {
+      if (instr.fetch_issued && !instr.fetch_completed && (instr.ip.to<uint64_t>() >> LOG2_BLOCK_SIZE) == line) {
+        instr.fetch_completed = true;
+        ++progress;
+      }
+    }
+  }
+  code.clear();
+
+  auto& loads = dsm->ready(static_cast<int>(cpu));
+  for (const auto& load : loads) {
+    auto& lq_entry = LQ.at(load.slot);
+    if (lq_entry.has_value() && lq_entry->instr_id == load.instr) {
+      auto rob_it = std::partition_point(std::begin(ROB), std::end(ROB), [id = load.instr](const auto& x) { return x.instr_id < id; });
+      if (rob_it != std::end(ROB) && rob_it->instr_id == load.instr) {
+        rob_it->dsm_svc = load.svc;
+      }
+      lq_entry->finish(std::begin(ROB), std::end(ROB));
+      lq_entry.reset();
+      ++progress;
+    }
+  }
+  loads.clear();
+  return progress;
+}
+
 long O3_CPU::handle_memory_return()
 {
+  if (dsm != nullptr) {
+    return handle_dsm_return();
+  }
+
   long progress{0};
 
   for (champsim::bandwidth l1i_bw{FETCH_WIDTH}, to_read{L1I_BANDWIDTH};
@@ -783,9 +843,18 @@ long O3_CPU::retire_rob()
       fmt::print("[ROB] retire_rob instr_id: {} is retired cycle: {}\n", x.instr_id, cycle);
     });
   }
-  std::for_each(retire_begin, retire_end, [this](const ooo_model_instr& x) {
-    champsim::tracker::get_instance().remove(x.instr_id, std::numeric_limits<uint64_t>::max(), std::numeric_limits<uint64_t>::max());
-  });
+  if (dsm == nullptr) {
+    std::for_each(retire_begin, retire_end, [this](const ooo_model_instr& x) {
+      champsim::tracker::get_instance().remove(x.instr_id, std::numeric_limits<uint64_t>::max(), std::numeric_limits<uint64_t>::max());
+    });
+  } else {
+    if (retire_begin != retire_end) {
+      dsm_head_stall.at(retire_begin->dsm_svc) += std::exchange(dsm_head_wait, 0);
+    }
+    if (retire_end != std::cend(ROB) && retire_end->executed && !std::empty(retire_end->source_memory)) {
+      ++dsm_head_wait;
+    }
+  }
 
   // commit register writes to backend RAT
   // and recycle the old physical registers

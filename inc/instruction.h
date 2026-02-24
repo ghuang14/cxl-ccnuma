@@ -117,6 +117,7 @@ struct ooo_model_instr : champsim::program_ordered<ooo_model_instr> {
   bool completed = false;
 
   unsigned completed_mem_ops = 0;
+  uint8_t dsm_svc = 0; // `--dsm`: who served the last load to finish (champsim::dsm::Svc)
   int num_reg_dependent = 0;
 
   std::vector<PHYSICAL_REGISTER_ID> destination_registers = {}; // output registers

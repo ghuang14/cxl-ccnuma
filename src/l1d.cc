@@ -786,7 +786,7 @@ inline bool CACHE::handle_miss<1>(const tag_lookup_type& handle_pkt, std::tuple<
   if (!(to_allocate.first.reqs.front().type_ == request_state::GETS || to_allocate.first.reqs.front().type_ == request_state::LOAD
         || to_allocate.first.reqs.front().type_ == request_state::TRANSLATION || to_allocate.first.reqs.front().type_ == request_state::GETX
         || to_allocate.first.reqs.front().type_ == request_state::WRITE || to_allocate.first.reqs.front().type_ == request_state::UPGRADE)) {
-    mshr_lower_count--;
+    mshr_lower_count++;
   }
 
   sim_stats.misses.increment(std::pair{translate_request_state(handle_pkt.req.type_), handle_pkt.cpu});

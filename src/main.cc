@@ -35,6 +35,12 @@
 #include "tracereader.h"
 #include "vmem.h"
 
+namespace champsim::dsm
+{
+int run(environment& env, const std::string& dir, int first, int windows, const std::vector<std::string>& settings, uint64_t warmup, uint64_t length,
+        const std::string& json_file);
+}
+
 namespace champsim
 {
 std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces);
@@ -84,7 +90,20 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   auto* json_option =
       app.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
 
-  app.add_option("traces", trace_names, "The paths to the traces")->required()->expected(NUM_CPUS)->check(CLI::ExistingFile);
+  std::string dsm_trace;
+  std::vector<std::string> dsm_settings;
+  int dsm_window{0};
+  int dsm_windows{1};
+  auto* dsm_option =
+      app.add_option("--dsm", dsm_trace, "Simulate a multi-host CXL-DSM system (src/dsm_run.cc) on the trace in this directory")
+          ->check(CLI::ExistingDirectory)
+          ->needs(sim_instr_option);
+  app.add_option("--dsm-set", dsm_settings, "key=value settings of the CXL-DSM system, for example scheme=pipm")->needs(dsm_option);
+  app.add_option("--dsm-window", dsm_window, "The first window of the trace to simulate in detail")->needs(dsm_option);
+  app.add_option("--dsm-windows", dsm_windows, "The number of windows to simulate in detail")->needs(dsm_option);
+  // The traces are required, except with --dsm. CLI11 needs to know that before it parses, to tell the first trace from the file name of --json.
+  const bool with_dsm = std::any_of(argv + 1, argv + argc, [](const char* arg) { return std::string{arg}.rfind("--dsm", 0) == 0; });
+  app.add_option("traces", trace_names, "The paths to the traces")->required(!with_dsm)->expected(NUM_CPUS)->check(CLI::ExistingFile)->excludes(dsm_option);
 
   CLI11_PARSE(app, argc, argv);
 
@@ -97,6 +116,17 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 
   if (deprec_sim_instr_option->count() > 0) {
     fmt::print("WARNING: option --simulation_instructions is deprecated. Use --simulation-instructions instead.\n");
+  }
+
+  if (dsm_option->count() > 0) {
+    try {
+      return champsim::dsm::run(gen_environment, dsm_trace, dsm_window, dsm_windows, dsm_settings, static_cast<uint64_t>(warmup_instructions),
+                                static_cast<uint64_t>(simulation_instructions), json_file_name);
+    } catch (const std::exception& e) {
+      fmt::print(stderr, "ERROR: {}\n", e.what());
+      std::fflush(nullptr);
+      std::_Exit(1); // it may be the process of one window (--dsm-windows), which shares open files with its parent
+    }
   }
 
   if (simulation_given && !warmup_given) {

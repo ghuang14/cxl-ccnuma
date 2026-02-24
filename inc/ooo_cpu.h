@@ -46,6 +46,10 @@
 #include "util/to_underlying.h"
 
 class CACHE;
+namespace champsim::dsm
+{
+class System;
+}
 class CacheBus
 {
   using channel_type = champsim::channel;
@@ -147,6 +151,11 @@ public:
   CacheBus L1I_bus, L1D_bus;
   CACHE* l1i;
 
+  // Multi-host CXL-DSM memory system (`--dsm`); if set, it takes the place of the L1I and L1D buses.
+  champsim::dsm::System* dsm = nullptr;
+  std::array<uint64_t, 8> dsm_head_stall{}; // cycles in which a load blocked retirement, by who served it (champsim::dsm::Svc)
+  uint64_t dsm_head_wait = 0;               // ... of the load that blocks it now
+
   void initialize() final;
   long operate() final;
   void begin_phase() final;
@@ -163,6 +172,7 @@ public:
   long operate_lsq();
   long complete_inflight_instruction();
   long handle_memory_return();
+  long handle_dsm_return();
   long retire_rob();
 
   bool do_init_instruction(ooo_model_instr& instr);

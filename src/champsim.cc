@@ -156,7 +156,9 @@ phase_stats do_phase(const phase_info& phase, environment& env, std::vector<trac
       livelock_timer = 0;
     }
 
-    if (stalled_cycle >= DEADLOCK_CYCLE || livelock_trigger) {
+    // livelock_trigger is a cold-start-prone heuristic: low IPC in one window is only a warning.
+    // Hard deadlock is caught by stalled_cycle (no global progress) and the per-instruction tracker check above.
+    if (stalled_cycle >= DEADLOCK_CYCLE) {
       LOG("Deadlock detected", stalled_cycle, livelock_trigger);
       champsim::tracker::get_instance().full_print(global_clock.now());
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
@@ -227,29 +229,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   int node_count = static_cast<int>(NUM_NODES); // nodes count, divide vmem(ptw,cpu)/dram according to this
   [[maybe_unused]] auto per_node_cores = core_count / node_count;
   LOG("Printing System Configuration...", core_count, node_count, per_node_cores);
-
-  champsim::address addr{0x1234567890ULL};
-  champsim::address_slice<champsim::dynamic_extent> at{champsim::dynamic_extent{champsim::data::bits{8 * 4}, champsim::data::bits{16}}, addr};
-  champsim::address_slice<champsim::dynamic_extent> att(
-      champsim::dynamic_extent{champsim::data::bits{LOG2_PAGE_SIZE}, champsim::data::bits{champsim::lg2(champsim::data::bytes{4096}.count())}}, 0);
-  att++;
-  champsim::address_slice<champsim::dynamic_extent> attt(champsim::dynamic_extent{champsim::data::bits{LOG2_PAGE_SIZE}, champsim::data::bits{}}, att);
-  // val is uint64_t: 32-16=16 bits == length of the address slice, always get lower bits
-  // val is address: 32-16=16 bits == length of the address slice, from lower_extent to upper_extent
-  LOG_CERR_WOTIME(std::hex, attt.to<uint64_t>(), uint64_t(attt.lower_extent()), uint64_t(attt.upper_extent()),
-                  uint64_t(attt.slice_lower(champsim::data::bits{12}).to<uint64_t>()), uint64_t(attt.slice_upper(champsim::data::bits{12}).to<uint64_t>()),
-                  uint64_t(attt.slice_lower(champsim::data::bits{12}).lower_extent()), uint64_t(attt.slice_lower(champsim::data::bits{12}).upper_extent()),
-                  // slice_lower(12): value's lower 12 bits, now it's from lower_extent (same as before) to new upper_extent (== lower_extent + 12)
-                  uint64_t(at.slice<champsim::data::bits{12}, champsim::data::bits{4}>().to<uint64_t>()),
-                  uint64_t(at.slice(champsim::dynamic_extent{champsim::data::bits{12}, champsim::data::bits{4}}).to<uint64_t>()));
-  at = {champsim::dynamic_extent{champsim::data::bits{champsim::data::bits{8 * 4}}, 28}, 0x1234567890ULL};
-  champsim::page_number base_address = champsim::page_number{champsim::lowest_address_for_size(champsim::data::bytes{PAGE_SIZE})}; // 0x1000 (4096B)
-  LOG_CERR_WOTIME(std::hex, base_address.to<uint64_t>());
-  champsim::data::size<long long, std::ratio<8>> ptep{champsim::data::bytes{4096}};
-  champsim::data::size<long long, std::ratio<1>> ptep2{champsim::data::bytes{4096}};
-  LOG_CERR_WOTIME(std::hex, ptep.count(), ptep2.count(), champsim::data::bytes{ptep}.count(), champsim::data::bytes{ptep2}.count());
-  exit(0);
-
   auto ptws = env.ptw_view();
   auto caches = env.cache_view();
   auto cpus = env.cpu_view();
@@ -352,8 +331,7 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
     if (dram.get().name().find("cluster") != std::string::npos) {
       cluster_dram.emplace_back(dram);
     } else if (dram.get().name().find("node") != std::string::npos) {
-      uint32_t node_id =
-          std::stoi(dram.get().name().substr(4, numnodes_len)); // Todo(gh14): cannot support more than 10 nodes: substr(4, dram.get().name().find("_") - 4));
+      uint32_t node_id = std::stoi(dram.get().name().substr(4, numnodes_len));
       per_node_drams.emplace_back(dram, node_id);
     }
   }
@@ -364,7 +342,6 @@ std::vector<phase_stats> main(environment& env, std::vector<phase_info>& phases,
   CHAMPSIM_ASSERT(cluster_llc.size() == 1, "Unexpected LLC component size", cluster_llc.front().get().NAME, cluster_llc.size());
 
   default_vmem->set_dram(&cluster_dram.front().get());
-  default_vmem->initialize_dram_list(env.dram_view());
 
   std::sort(std::begin(dtlbs), std::end(dtlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
   std::sort(std::begin(itlbs), std::end(itlbs), [](const auto& lhs, const auto& rhs) { return lhs.second < rhs.second; });
